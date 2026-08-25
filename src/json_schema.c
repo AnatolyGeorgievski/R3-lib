@@ -92,6 +92,7 @@
 
  */
 
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -236,15 +237,16 @@ int json_param_validate(JsonNode *node, const JsonSchema* param_list, GQuark par
 }
 
 typedef struct _JsonSchemaBin JsonSchemaBin;
-struct _JsonSchemaBin {
-    uint16_t tag_id;
-    uint8_t  type    :6;
-    uint8_t  required:1;
-    uint8_t  last    :1;
-    uint8_t  flags;
-    uint16_t offset;
-    uint16_t size;
-    const uint8_t *rules;
+struct _JsonSchemaBin { // \sa struct _ObjectProperty
+    uint16_t tag_id;    //!< GQuark или номер по словарю
+//    struct _ObjectProperty 
+    uint16_t offset;    //!< смещение в структуре данных
+    uint8_t  type    :7;//!< базовые типы: _TYPE_NULL, _TYPE_BOOL, _TYPE_UINT, _TYPE_SINT, и CHOICE, ARRAY(STRU), ARRAY(TSTR)
+    uint8_t  optional:1;//!< !required
+    uint8_t  last    :1;//!< последняя запись в списке схем
+    uint8_t  flags;     //!< флаги {oneOf, anyOf, allOf, not}; const, default, enum, pattern, format ...
+    uint16_t size;      //!< размер элемента данных
+    const uint8_t *rules;// дополнительные свойства, состав определяется флагами
     const void    *ref;
 };
 /*! Схема может быть упакована в бинарный формат 
@@ -256,23 +258,66 @@ struct _JsonSchemaBin {
     \return позицию в листе или ошибку < 0 
  */
 static inline bool _flag(uint32_t *f){ return (*f>>=1)&1; }
+static inline uint16_t _get_len(uint8_t *s, uint8_t **e) {
+    uint16_t value = *(uint16_t*)s;
+    *e = s + sizeof(value);
+    return value;
+}
+static inline float _get_float(uint8_t *s, uint8_t **e){
+    float value = *(float*)s; 
+    *e = s + sizeof(value);
+    return value;
+}
+static inline char* _get_str(uint8_t *s, uint8_t **e) {
+    int len = *s++;
+    char* value = s;
+    *e = s + len;
+    return value;
+}
+static inline unsigned _get_tag(uint8_t *s, uint8_t **e) {
+    unsigned value = 0;
+    do {
+        value = (value<<7) | (*s & 0x7F);
+    } while (*s++ & ~0x7F);
+    *e = s;
+    return value;
+}
+static inline int _get_int(uint8_t *s, uint8_t **e){
+    int value = *(int*)s; 
+    *e = s + sizeof(value);
+    return value;
+}
+// валидация формата path, byte, hex, base64, uri, uri-template, ....
+static int format(GQuark tag, const char* str){
+    return 0;
+}
+// проверка по списку enum
+static int enum_l(char* _enum, const char* str){
+    return 0;
+}
+// регулярное выражение
+static int pattern(char* re, const char* str){
+    return regex(re, str);
+}
+
 #define BASE_TYPE(schema) ((schema)->type&_TYPE_BASE)
 #define IS_ANY_TYPE(schema) ((schema)->type == _TYPE_UNDEF)
 #define IS_CHOICE(schema) (((schema)->type&0xF) == _TYPE_CHOICE)
 #define IS_STRUCT(schema) (((schema)->type) == _TYPE_STRUCT)
-int json_schema_validate(const JsonSchemaBin* schema, JsonNode *node, GError** error){
+
+int json_schema_bin_validate(const JsonSchemaBin* schema, JsonNode *node, GError** error){
     int res;
     uint32_t f;
-    const uint8_t *s;
+    uint8_t *s;
 
     do {
         JsonNode *n;
-        while ((n == json_get_node(node, schema->tag_id))==NULL) {
-            if (schema->required || schema->last) return -1;
+        while ((n = json_get_node(node->value.list, schema->tag_id))==NULL) {
+            if (!schema->optional || schema->last) return -1;
             schema++;
         } // найдена нода по списку
         f = schema->flags; 
-        s = schema->rules; 
+        s = (uint8_t*)schema->rules; 
         
         if (IS_ANY_TYPE(schema)) {// если при этом тип ноды попадает в маску разрешенных типов
             return 0;
@@ -284,14 +329,14 @@ int json_schema_validate(const JsonSchemaBin* schema, JsonNode *node, GError** e
             oneOf: (XOR) Must be valid against exactly one of the subschemas
             not  : (NOT) Must not be valid against the given schema
         */
-            bool is_any = _flag(&f);
             bool is_one = _flag(&f);
+            bool is_any = _flag(&f);
             bool is_all = _flag(&f);
 
             const JsonSchemaBin **vars = (const JsonSchemaBin **)schema->ref;
             int matched = 0, i = 0;
             for (; vars[i]; i++) {
-                if (json_schema_validate(vars[i], node, NULL) == 0){
+                if (json_schema_bin_validate(vars[i], node, NULL) == 0){
                     if (is_one && matched) return -1;
                     if (is_any) return  0;
                     matched++;
@@ -309,7 +354,7 @@ int json_schema_validate(const JsonSchemaBin* schema, JsonNode *node, GError** e
             GSList* list = node->value.list;
             while (list) {
                 node = (JsonNode*)list->data;
-                res = json_schema_validate(schema->ref, node, error);
+                res = json_schema_bin_validate(schema->ref, node, error);
                 if (res<0) return res;
                 list = list->next;
             }
@@ -325,47 +370,47 @@ int json_schema_validate(const JsonSchemaBin* schema, JsonNode *node, GError** e
                 node = (JsonNode*)list->data;
                 if (node->type!= base_type) return -1;
                 if (schema->ref) {
-                    res = json_schema_validate(schema->ref, node, error);
+                    res = json_schema_bin_validate(schema->ref, node, error);
                     if (res<0) return res;
                 }
                 n++;
                 list = list->next;
             }
-            if (_flag(&f) && _get_len(s)>n) return -1;
-            if (_flag(&f) && _get_len(s)<n) return -1;
+            if (_flag(&f) && _get_len(s,&s)>n) return -1;
+            if (_flag(&f) && _get_len(s,&s)<n) return -1;
         } else 
         {// примитивный тип
             if (node->type != BASE_TYPE(schema)) return -1;
             if (node->type == JSON_STRING) {
-                if (_flag(&f)) 
-                    return (strcmp(_get_str(s), node->value.s)!=0)? -1: 0;
+                if (_flag(&f)) // const
+                    return (strcmp(_get_str(s,&s), node->value.s)!=0)? -1: 0;
                 int len = strlen(node->value.s);
-                if (_flag(&f) && _get_len(s)>len) return -1;
-                if (_flag(&f) && _get_len(s)<len) return -1;
-                if (_flag(&f) && regex (_get_str(s), node->value.s)) return -1;
-                if (_flag(&f) && format(_get_tag(s), node->value.s)) return -1;
-                if (_flag(&f) && e_list(_get_str(s), node->value.s)) return -1;
+                if (_flag(&f) && _get_len(s,&s)>len) return -1;// minLength
+                if (_flag(&f) && _get_len(s,&s)<len) return -1;// maxLength
+                if (_flag(&f) && regex (_get_str(s,&s), node->value.s)) return -1;
+                if (_flag(&f) && format(_get_tag(s,&s), node->value.s)) return -1;
+                if (_flag(&f) && enum_l(_get_str(s,&s), node->value.s)) return -1;
             } else
             if (node->type == JSON_BOOL ) {
-                if (_flag(&f)) 
+                if (_flag(&f))  // const
                     return node->value.b==_flag(&f)?-1:0;
             } else 
             if (node->type == JSON_INT  ) {
-                if (_flag(&f)) 
-                    return node->value.f!=_get_float(s)?-1:0;
-                if (_flag(&f) && node->value.i<_get_len(s)) return -1;
-                if (_flag(&f) && node->value.i>_get_len(s)) return -1;
-                if (_flag(&f) && node->value.i%_get_int(s)) return -1;
+                if (_flag(&f))  // const
+                    return node->value.f!=_get_float(s,&s)?-1:0;
+                if (_flag(&f) && node->value.i<_get_len(s,&s)) return -1;// minimum
+                if (_flag(&f) && node->value.i>_get_len(s,&s)) return -1;// maximum
+                if (_flag(&f) && node->value.i%_get_int(s,&s)) return -1;// multipleOf
             } else 
             if (node->type == JSON_FLOAT) {
-                if (_flag(&f)) 
-                    return node->value.f!=_get_float(s)?-1:0;
-                if (_flag(&f) && node->value.i<_get_float(s)) return -1;
-                if (_flag(&f) && node->value.i>_get_float(s)) return -1;
+                if (_flag(&f))  // const
+                    return node->value.f!=_get_float(s,&s)?-1:0;
+                if (_flag(&f) && node->value.i<_get_float(s,&s)) return -1;// minimum
+                if (_flag(&f) && node->value.i>_get_float(s,&s)) return -1;// maximum
             } else 
                 return -1;
             if (_flag(&f)) {// ссылается на другую запись
-                res = json_schema_validate(schema->ref, node, error);
+                res = json_schema_bin_validate(schema->ref, node, error);
                 if (res<0) return res;
             }
 
@@ -373,7 +418,7 @@ int json_schema_validate(const JsonSchemaBin* schema, JsonNode *node, GError** e
     } while(!(schema++)->last);
     return -1;
 }
-#if 1//defined(TEST_SCHEMA)
+#if defined(TEST_SCHEMA)
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -478,7 +523,7 @@ int json_schema_object_print (GSList* root, GSList* list, int tab, const char* t
     if (tab==0) {//top level
         printf("};\n");
     } else 
-        printf("},\n", tab, "");
+        printf("},\n");
 }
 int json_schema_print(GSList* root, GSList* list, int tab, GSList* required_params, const char* defs)
 {
@@ -639,7 +684,7 @@ int json_schema_print(GSList* root, GSList* list, int tab, GSList* required_para
                 if (tab==0) {//top level
                     printf("};\n");
                 } else 
-                    printf("},\n", tab, "");
+                    printf("},\n");
             } else 
             if (strcmp(type, "array" ) == 0) {
                 if (tab==0) {
@@ -677,9 +722,9 @@ int json_schema_print(GSList* root, GSList* list, int tab, GSList* required_para
                                 JsonNode* n = json_get_node(items, ID(minimum));
                                 JsonNode* m = json_get_node(items, ID(maximum));
                                 if (n && n->type==JSON_INT)
-                                    printf(", .range.min=%d", n->value.i);
+                                    printf(", .range.min=%"PRId64, n->value.i);
                                 if (m && m->type==JSON_INT)
-                                    printf(", .range.max=%d", m->value.i);
+                                    printf(", .range.max=%"PRId64, m->value.i);
                             }
                         } else
                         if (strcmp(stype, "boolean")==0) {

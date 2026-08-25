@@ -272,7 +272,7 @@ union  _Value {// определение для 64 битных платформ
 #if defined(FLT16_MAX) // если аппаратно поддерживается fp16
 		_Float16 f16;
 #endif
-		const uint8_t* s;// const, pattern, enum
+		const uint8_t* s;// const, default, pattern, enum
 		void *   ref;	// расширения, атрибуты типа перечисления и выбор CHOICE, ENUM
 };
 

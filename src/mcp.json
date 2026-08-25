@@ -1,0 +1,496 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/schema/mcp-miner-utility.json",
+  "$comment": "Манифест MCP-сервера miner-utility. Файл предназначен для описания ресурсов и валидацией по схеме.",
+  "protocolVersion": "2026-07-28",
+
+  "serverInfo": {
+    "name": "miner",
+    "version": "1.2.0",
+    "title": "Miner",
+    "description": "Управление хеш-платами, БП, вентиляторами, пулами и сбор телеметрии"
+  },
+
+  "capabilities": {
+    "tools":     { "listChanged": true },
+    "resources": { "listChanged": true, "subscribe": true },
+    "prompts":   { "listChanged": true },
+    "logging": {},
+    "completions": {}
+  },
+
+  "tools": [
+    {
+      "name": "device_config",
+      "title": "Получить конфигурацию оборудования: контрольная плата, список хеш-плат, список блоков питания",
+      "description": "Возвращает текущий фрагмент или весь config.json",
+      "inputSchema": {
+        "$ref": "#/$defs/InputDeviceConfig"
+      },
+      "outputSchema": {
+        "$ref": "#/$defs/OutputDeviceConfig"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true
+      }
+    },
+
+    {
+      "name": "config_get",
+      "title": "Получить конфигурацию объекта",
+      "description": "Возвращает параметры настройки из config.json",
+      "inputSchema": {
+        "$ref": "#/$defs/InputConfigGet"
+      },
+      "outputSchema": {
+        "$ref": "#/$defs/OutputConfigGet"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "status_get",
+      "title": "Общий статус системы",
+      "description": "Краткий снимок: стадия процесса, суммарный хешрейт, температуры, ошибки. Первый шаг любой диагностики.",
+      "inputSchema": {
+        "$ref": "#/$defs/InputStatusGet"
+      },
+      "outputSchema": {
+        "$ref": "#/$defs/OutputStatusGet"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "process_get",
+      "title": "Текущая стадия процесса",
+      "description": "Детали: стадии (init, scan, mining, error), прогресс 0–100 %, ETA, последнее сообщение",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$ref": "#/$defs/OutputProcess"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "board_status",
+      "title": "Статус хеш-платы",
+      "description": "Температуры чипов, частоты, ошибки, прогресс инициализации указанной платы.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties":{
+          "type":{ "type": "string", "const":   "board" },
+          "name":{ "type": "string", "pattern": "board.\\d"}
+        }
+      },
+      "outputSchema": {
+        "$ref": "#/$defs/BoardStatus"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "psu_status",
+      "title": "Статус блоков питания",
+      "description": "Напряжение, ток, мощность, температура БП.",
+      "inputSchema":  {
+        "type": "object",
+        "additionalProperties": false,
+        "properties":{
+          "type":{ "type": "string", "const":   "psu" }
+        }
+      },
+      "outputSchema": { "$ref": "#/$defs/OutputPsuStatus" },
+      "annotations":  {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "env_status",
+      "title": "Статус датчиков окружения: температура",
+      "description": "Текущая температура, размещение и состояние датчиков",
+      "inputSchema":  {
+        "type": "object",
+        "additionalProperties": false,
+        "properties":{
+          "type":{ "type": "string", "const":   "env" }
+        }
+      },
+      "outputSchema": { "$ref": "#/$defs/OutputEnvStatus" },
+      "annotations":  {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "env_setpoint",
+      "title": "Уставка целевой температуру выходного потока",
+      "description": "Задает целевую температуру для PID регулирования",
+      "inputSchema":  {
+        "type": "object",
+        "additionalProperties": false,
+        "properties":{
+          "type":{ "type": "string", "const":   "env" }
+        }
+      },
+      "outputSchema": { "$ref": "#/$defs/OutputEnvSetpoint" },
+      "annotations":  {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "fan_status",
+      "title": "Статус вентиляторов",
+      "description": "Обороты RPM, duty cycle, status",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties":{
+          "type":{ "type": "string", "const":   "fan" }
+        }
+      },
+      "outputSchema": {
+        "$ref": "#/$defs/OutputFanStatus"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "psu_set_voltage",
+      "title": "Установить напряжение домена",
+      "description": "Задаёт `V_set` для хэш-плат {boards}. Перед запуском команды проверьте board_status и psu_status.",
+      "inputSchema": {
+        "$ref": "#/$defs/InputSetVoltage"
+      },
+      "outputSchema": {
+        "$ref": "#/$defs/OutputSetVoltage"
+      },
+      "annotations": {
+        "destructiveHint": true
+      }
+    },
+    {
+      "name": "pool_switch",
+      "title": "Переключить активный пул",
+      "description": "Меняет пул по индексу в списке. После переключения проверьте статус соединения с пулом, будет выполнена перенастройка параметров",
+      "inputSchema": {
+        "$ref": "#/$defs/InputPoolSwitch"
+      },
+      "outputSchema": {
+        "$ref": "#/$defs/OutputPoolSwitch"
+      }
+    },
+    {
+      "name": "logs_tail",
+      "title": "Последние сообщения логов",
+      "description": "Сообщения от всех тредов (stratum, hist, nonce, psu, bus, fan…). Фильтр по домену и уровню.",
+      "inputSchema": {
+        "$ref": "#/$defs/InputLogsTail"
+      },
+      "outputSchema": {
+        "$ref": "#/$defs/OutputLogs"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    }
+  ],
+
+  "resources": [
+    {
+      "uri": "miner://status",
+      "name": "status_snapshot",
+      "title": "Периодический снимок состояния",
+      "description": "JSON: stage, hashrate, temperatures, progress, errors. Интервал: ~2 sec.",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "miner://process",
+      "name": "process_stage",
+      "title": "Текущая стадия процесса",
+      "description": "stage, progress, message, timestamp. Интервал: ~1 sec.",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "miner://boards/{N}",
+      "name": "board${N}_report",
+      "title": "Отчёт по хеш-плате ${N}",
+      "description": "Температуры чипов, частоты, ошибки указанной платы.",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "miner://psu/report",
+      "name": "psu_report",
+      "title": "Отчёт блоков питания",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "miner://fans/report",
+      "name": "fan_report",
+      "title": "Отчёт вентиляторов",
+      "mimeType": "application/json"
+    }
+  ],
+
+  "resourceTemplates": [
+    {
+      "uriTemplate": "file:///config/topo_{board}.json",
+      "name": "board_topology",
+      "description": "Топология hash-платы ${board}",
+      "mimeType": "application/json"
+    },
+    {
+      "uriTemplate": "miner:///status/term_{board}.json",
+      "name": "board_temperature_map",
+      "description": "Температура hash-платы ${board}",
+      "mimeType": "application/json"
+    },
+    {
+      "uriTemplate": "file:///schema/schema_{protocolVersion}.json",
+      "name": "protocol_schema",
+      "description": "Схема протокола MCP, например: `schema_2026-07-28.json`",
+      "mimeType": "application/json"
+    }
+  ],
+  
+  "prompts": [
+    {
+      "name": "eeprom_read",
+      "title": "Опрос состояния EEPROM",
+      "description": "Use Case: агент должен последовательно собрать общий статус, стадии процесса, температуры плат и БП, логи ошибок, после чего сформулировать диагноз и рекомендуемые действия.",
+      "arguments": [
+        {
+          "name": "config",
+          "description": "Использовать конфигурационный файл `--config=FILE.json`",
+          "argDescription": "FILENAME.json",
+          "required": false
+        },
+        {
+          "name": "output",
+          "description": "Сохранить данные в бинарном виде `--output=examples/eeprom_{board}.bin`",
+          "argDescription": "examples/eeprom_{board}.bin",
+          "required": false
+        },
+        {
+          "name": "device",
+          "description": "Опционально ограничить проверку одной платой",
+          "argDescription": "INT:[0,3]",
+          "required": false
+        },
+        {
+          "name": "eeprom",
+          "description": "читать данные из EEPROM",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "eeprom_test",
+      "title": "Опрос состояния EEPROM"
+    },
+    {
+      "name": "single_board_test",
+      "title": "Безопасная оптимизация",
+      "description": "Use Case: 1) status_get + board_status + fan_status + psu_status; 2) проанализировать температуры и хешрейт; 3) предложить изменения напряжения/ШИМ; 4) применить только после явного подтверждения пользователя; 5) повторно проверить статус.",
+      "arguments": ["test_level", ""]
+    },
+    {
+      "name": "explain_error",
+      "title": "Разбор ошибки",
+      "description": "Use Case: по коду или тексту ошибки найти соответствующие записи в логах (logs_tail), сопоставить со статусом плат/БП и дать понятное объяснение + шаги устранения.",
+      "arguments": [
+        {
+          "name": "code",
+          "description": "Код ошибки или фрагмент сообщения",
+          "required": true
+        }
+      ]
+    }
+  ],
+
+  "$defs": {
+    "InputConfigGet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type","name"],
+      "properties": {
+        "type": {
+          "description": "тип объекта (resource type) RT",
+          "type": "string",
+          "enum": ["dev", "ctrl", "bus", "psu", "fan", "board", "pool"],
+          "default": "dev"
+        },
+        "name":{
+          "description": "Уникальный локальный идентификатор объекта OID, состоит из имени типа RT и порядкового номера: `{type}.N`",
+          "type": "string",
+          "format": "OID",
+          "pattern": "\\w+?\\.\\d"
+        }
+      }
+    },
+    "InputConfigSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["patch"],
+      "properties": {
+        "patch": {
+          "type": "object",
+          "description": "JSON Merge Patch (RFC 7396)"
+        },
+        "apply": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "InputStatusGet": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "verbose": { "type": "boolean", "default": false }
+      }
+    },
+    "InputBoard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "board": {
+          "type": "string",
+          "pattern": "^brd\\.\\d+$",
+          "description": "Имя платы (brd.1, brd.2…)"
+        }
+      }
+    },
+    "InputSetVoltage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["board", "voltage"],
+      "properties": {
+        "board": { "type": "string", "pattern": "^brd\\.\\d+$" },
+        "domain": { "type": "integer", "minimum": 0 },
+        "voltage": { "type": "number", "minimum": 0.1, "maximum": 15.0 }
+      }
+    },
+    "InputSetPwm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fan", "duty"],
+      "properties": {
+        "fan": { "type": "string" },
+        "duty": { "type": "integer", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "InputPoolSwitch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "index": { "type": "integer", "minimum": 0 },
+        "url": { "type": "string", "format": "uri" }
+      }
+    },
+    "InputLogsTail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["stratum", "hist", "nonce", "psu", "bus", "fan", "board", "mcp", "system"]
+          }
+        },
+        "level": {
+          "type": "string",
+          "enum": ["debug", "info", "notice", "warning", "error", "critical", "emergency", "alert"]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 50
+        }
+      }
+    },
+
+    "OutputConfig": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Фрагмент или полный config.json"
+    },
+    "OutputStatus": {
+      "type": "object",
+      "required": ["stage", "hashrate", "timestamp"],
+      "additionalProperties": false,
+      "properties": {
+        "stage": { "type": "string" },
+        "hashrate": { "type": "number" },
+        "temperatureMax": { "type": "number" },
+        "errors": { "type": "array", "items": { "type": "string" } },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    },
+    "OutputProcess": {
+      "type": "object",
+      "required": ["stage", "progress"],
+      "additionalProperties": false,
+      "properties": {
+        "stage": { "type": "string" },
+        "progress": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "etaSeconds": { "type": "integer" },
+        "message": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    },
+    "OutputBoardStatus": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "board": { "type": "string" },
+        "chips": { "type": "integer" },
+        "temperatureMax": { "type": "number" },
+        "frequency": { "type": "number" },
+        "errors": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "OutputPsuStatus": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "OutputFanStatus": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "OutputLogs": {
+      "type": "object",
+      "required": ["messages"],
+      "additionalProperties": false,
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["timestamp", "level", "domain", "text"],
+            "properties": {
+              "timestamp": { "type": "string", "format": "date-time" },
+              "level": { "type": "string" },
+              "domain": { "type": "string" },
+              "text": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -5,9 +5,9 @@
 [Строка Usage] — Задается при создании контекста через g_option_context_new("текст")
 [Summary]       — Текст-описание до списка опций (g_option_context_set_summary)
 
-Help Options:   — Системный блок GLib (-h, --help, --help-all)
+Help Options:   — Системный блок GLib (-h, -?, --help, --help-all, --halp={group})
   ...
-Application Options: — Основные опции вашего приложения
+Application Options: — Основные опции приложения
   ...
 [Description]   — Текст после списка опций, например контакты (g_option_context_set_description)
 
@@ -22,8 +22,8 @@ Application Options: — Основные опции вашего приложе
 #include "r3_args.h"
 struct _GOptionGroup {
     struct _GOptionGroup* next;
-    const char* name;
-    const char* description;
+    const char* name;               // создает запись `--help-{name}\t {description}`
+    const char* description;        // 
     const char* help_description;
     const GOptionEntry *entries;
     void* user_data;

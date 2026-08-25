@@ -87,7 +87,8 @@ enum {// базовые типы данных, перечень должен б�
 #endif
 
 typedef struct _JsonNode JsonNode;
-typedef struct _JsonSchema JsonSchema;
+typedef struct _JsonSchema JsonSchema;		 // статическая схема
+typedef struct _JsonSchemaBin JsonSchemaBin; // бинарная скомпилированная схема
 
 JsonNode* json_schema_select(GSList* list, const char *ref);
 
@@ -122,7 +123,6 @@ struct _JsonSchema {
 	uint8_t read_only:1; //!< (a)
     uint8_t additional:1; //!< объект может иметь произвольные свойства, кроме указанных additionalProperties:{},
     uint8_t required :1; //!< явное указание
-	uint8_t multiple :1;
 	uint8_t unique	 :1; //!< требуется уникальность записи в списке itemUnique
 	uint8_t anyOf    :1; //!< CHOICE(anyOf) - выбор из нескольких схем, ARRAY(STRU)+anyOf
 	uint8_t last     :1; //!< последняя запись в списке правил
