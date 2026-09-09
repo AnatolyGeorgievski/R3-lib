@@ -23,8 +23,13 @@ struct _RSA_PrivateKey
     mpz_t qInv;
 };
 // int mpz_from_hex(mpz_t x, int xlen, char* m, int mlen);
-int rsa_pkcs_sign(mpz_t sign, RSA_PrivateKey * pKey, uint8_t* msg, int mlen);
-int rsa_pkcs_verify(mpz_t sign, RSA_Key * pKey, uint8_t* msg, int mlen);
-int rsa_pkcs_verify_hash(mpz_t sign, RSA_Key * pKey, uint8_t* digest);
-int rsa_pkcs_verify_file(mpz_t sign, RSA_Key * pKey, FILE* fp);
+RSA_Key *rsa_key_new(int klen);
+RSA_PrivateKey *rsa_private_key_new(int klen);
+int rsa_key_from_pem(const uint8_t *data, size_t length, RSA_Key* publicKey);
+int rsa_private_key_from_pem(const uint8_t *data, size_t length, RSA_PrivateKey* privateKey, RSA_Key* Key);
+
+int rsa_pkcs_sign(const mpz_t sign, RSA_PrivateKey * pKey, const uint8_t* msg, int mlen);
+int rsa_pkcs_sign_hash(const mpz_t sign, RSA_PrivateKey * pKey, const uint8_t* digest);
+int rsa_pkcs_verify(const mpz_t sign, RSA_Key * pKey, const uint8_t* msg, int mlen);
+int rsa_pkcs_verify_hash(const mpz_t sign, RSA_Key * pKey, const uint8_t* digest);
 #endif

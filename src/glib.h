@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <sys/types.h>
 #include "r3_args.h"
@@ -70,18 +71,22 @@ extern const uint16_t * const g_ascii_table;
 
 int64_t g_ascii_strtoll(const char* s, char** tail, unsigned base);
 double  g_ascii_strtod (const char* s, char** tail);
-char**	g_strsplit     (const char* s, const char  *delimiter,	int max_tokens);
 char*   g_strescape    (const char* source, const char* exceptions);
 char*   g_strcompress  (const char* s);
 char*   g_strchomp(char *string);
 char*   g_strchug (char *string);
-char**  g_strsplit_set (const char *string, const char *delimiters, int max_tokens);
 char*   g_strconcat (const char *string1, ...);
 char*   g_strjoin (const char *separator, ...);
 char*   g_strjoinv(const char *separator, char **str_array);
-void    g_strfreev(char **str_array);
-
-bool     g_str_equal(const void* v1, const void* v2);
+char**	g_strsplit     (const char* s, const char  *delimiter,	int max_tokens);
+char**  g_strsplit_set (const char *string, const char *delimiters, int max_tokens);
+char**  g_strdupv (char** str_array);
+unsigned g_strv_length(char** str_array);
+bool    g_strv_contains(const char* const* strv, const char* str);
+bool    g_str_has_prefix(const char* str, const char* prefix);
+bool    g_str_has_suffix(const char* str, const char* suffix);
+bool    g_str_is_ascii(const char* str);
+bool    g_str_equal(const void* v1, const void* v2);
 unsigned g_str_hash (const void* v);
 unsigned g_direct_hash(const void* v); // преобразование через uintptr_t
 
@@ -137,11 +142,6 @@ struct _GError {
   int32_t     code;
   char       *message;
 };
-struct _GString {
-  char  *str;
-  size_t len;
-  size_t allocated_len;
-};
 struct _GSList {
 	void * data;
 	struct _GSList *next;
@@ -153,7 +153,11 @@ struct _GNode {
   GNode	  *parent;
   GNode	  *children;
 };
-
+struct _GString {
+  char  *str;
+  size_t len;
+  size_t allocated_len;
+};
 GQuark g_quark_try_string    (const char *string);
 GQuark g_quark_from_static_string (const char *string);
 GQuark g_quark_from_string   (const char *string);
@@ -163,9 +167,9 @@ const char* g_intern_static_string(const char *string);
 void* g_slice_alloc (size_t size);
 void* g_slice_alloc0(size_t size);
 void  g_slice_free1 (size_t size, void* data);
-#define g_slice_new(type)  ((type*)g_slice_alloc (sizeof(type)))
+#define g_slice_new(type)  ((type*)g_slice_alloc(sizeof(type)))
 #define g_slice_new0(type) ((type*)g_slice_alloc0(sizeof(type)))
-#define g_slice_free(type, mem)  g_slice_free1(sizeof (type), (mem))
+#define g_slice_free(type, mem)    g_slice_free1(sizeof (type), (mem))
 
 GSList*  g_slist_append  (GSList* list, void* data);
 void     g_slist_free    (GSList* list);
@@ -187,11 +191,16 @@ GString* g_string_new(const char* init);
 char*    g_string_free(GString* str, int free_segment);
 GString* g_string_sized_new(size_t size);
 GString* g_string_truncate(GString* str, size_t size);
-void     g_string_printf(GString* str, const char* format, ...);
-GString* g_string_append(GString* str, const char* s);
+void     g_string_printf  (GString* str, const char* format, ...);
+void     g_string_vprintf (GString* str, const char* format, va_list args);
+GString* g_string_append  (GString* str, const char* s);
 GString* g_string_append_c(GString* str, char ch);
 GString* g_string_append_len(GString* str, const char* s, ssize_t size);
-void     g_string_append_printf(GString* str, const char* format, ...);
+void     g_string_append_printf (GString* str, const char* format, ...);
+void     g_string_append_vprintf(GString* str, const char* format, va_list args);
+GString* g_string_overwrite     (GString* str, size_t pos, const char* buf);
+GString* g_string_overwrite_len (GString* str, size_t pos, const char* buf, ssize_t len);
+unsigned g_string_hash(const GString* str);
 
 GNode*	 g_node_new		        (void*  data);
 void	   g_node_destroy       (GNode *root);
@@ -237,23 +246,26 @@ typedef enum {
 int g_file_get_contents (const char *filename, char **contents, size_t *length, GError **error);
 int g_file_test (const char *filename, GFileTest test);
 int g_file_set_contents (const char *filename, const char *contents, ssize_t length, GError **error);
-
-char* g_strdup_printf (const char *format,  ...);
+char* g_build_filename (const char *first, ...);
+char* g_strdup_printf  (const char *format, ...);
 char* g_strdup_vprintf (const char *format,  va_list args);
 char* g_strdup(const char* str);
 char* g_strndup(const char* str, size_t n);
-
+/* Logging and Progress messages */
 typedef int  (*GHRFunc)(void*  key, void*  value, void* user_data);
 typedef void (*GLogFunc)(const char *log_domain, GLogLevelFlags log_level, const char *message, void* user_data);
-unsigned  g_log_set_handler(const char *log_domain, GLogLevelFlags log_levels, GLogFunc log_func, void* user_data);
-void      g_logv(const char *log_domain, GLogLevelFlags log_level, const char *format, va_list args);
 void      g_log (const char *log_domain, GLogLevelFlags log_level, const char *format, ...);
+void      g_logv(const char *log_domain, GLogLevelFlags log_level, const char *format, va_list args);
+unsigned  g_log_set_handler(const char *log_domain, GLogLevelFlags log_levels, GLogFunc log_func, void* user_data);
 unsigned  g_log_set_handler_full  (const char *log_domain, GLogLevelFlags log_levels, GLogFunc log_func,
                                          void *user_data,  GDestroyNotify destroy);
 void      g_log_remove_handler    (const char *log_domain, unsigned handler_id);
 void      g_log_default_handler   (const char *log_domain, GLogLevelFlags log_level, const char *message,
                                          void *unused_data);
 GLogFunc  g_log_set_default_handler (GLogFunc log_func, void* user_data);
+void      g_progress(const char *log_domain, float fraction, float _max, const char* message);
+// void    (* GPrintFunc) (const char* string);
+void      g_print(const char* format, ...);
 
 /* Thread Pools */
 typedef struct _GThreadPool GThreadPool;
@@ -266,6 +278,18 @@ bool g_thread_pool_set_max_threads (GThreadPool* pool, int max_threads, GError**
 unsigned int g_thread_pool_unprocessed (GThreadPool* pool);
 
 /* PCRE Regex */
+#define G_REGEX_DEFAULT 0
+#define G_REGEX_MATCH_DEFAULT 0
+typedef unsigned GRegexMatchFlags;
+typedef unsigned GRegexCompileFlags;
+typedef struct _GRegex GRegex;
+typedef struct _GMatchInfo GMatchInfo;
+char*   g_regex_escape_string(const char* string, int length);
+bool    g_regex_match_simple (const char* pattern, const char* string, GRegexCompileFlags compile_options, GRegexMatchFlags match_options);
+char**  g_regex_split_simple (const char* pattern, const char* string, GRegexCompileFlags compile_options, GRegexMatchFlags match_options);
+GRegex* g_regex_new  (const char* pattern, GRegexCompileFlags compile_options, GRegexMatchFlags match_options,GError** error);
+bool    g_regex_match(const GRegex* regex, const char* string, GRegexMatchFlags match_options, GMatchInfo** match_info);
+void    g_regex_unref(GRegex* regex);
 
 /* BASE64 */
 char*    g_base64_encode (const uint8_t* data,  size_t len);
@@ -282,10 +306,33 @@ bool     g_utf8_validate_len(const char* str,  size_t max_len, const char** end)
 char*    g_utf8_find_next_char(const char* p, const char* end);
 char*    g_utf8_find_prev_char(const char* str, const char* p);
 
-void  g_print(const char* format, ...);
-void* g_malloc (size_t size);
+#define G_MADV_SEQUENTIAL 1
 void* g_malloc0(size_t size);
-void  g_free(void* data);
+#if 0
+void* g_malloc_adv(size_t size, int advise);
+void* g_malloc (size_t size);
+void* g_realloc(void*, size_t);
+void* g_calloc(size_t nelem, size_t elsize);
+void  g_free(void*);
+#else
+static inline void *g_malloc_adv(size_t size, int advise){
+    return malloc(size);
+}
+static inline void *g_malloc(size_t size){
+    return malloc(size);
+}
+static inline void* g_realloc(void* ptr, size_t size){
+    return realloc(ptr, size);
+}
+static inline void* g_calloc(size_t nelem, size_t elsize){
+    return malloc(nelem*elsize);
+}
+static inline void g_free(void *ptr){
+    free(ptr);
+}
+#endif
+static inline void g_strfreev(char** v){ g_free((void*)v); }
 #define g_new(type,n)  ((type*)g_malloc (sizeof(type)*(n)))
 #define g_new0(type,n) ((type*)g_malloc0(sizeof(type)*(n)))
+
 #endif

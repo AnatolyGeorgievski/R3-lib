@@ -1,6 +1,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include "rsa.h"
 #include "hmac.h"
 /* \see 
@@ -119,7 +120,7 @@ static const uint8_t sha3_256_digestInfo[] = {
     \todo установить разные варианты hash через "hmac.h"
  */
 
-static void pkcs_encode(int md, uint8_t* em, int emlen, uint8_t* digest)// uint8_t* msg, int mlen
+static void pkcs_encode(int md, uint8_t* em, int emlen, const uint8_t* digest)// uint8_t* msg, int mlen
 {
     int hlen = 0;
     const uint8_t *tag = NULL;
@@ -148,7 +149,7 @@ static void pkcs_encode(int md, uint8_t* em, int emlen, uint8_t* digest)// uint8
     // const MDigest* m= digest_select(md);
     // if (m) m->digest(msg, mlen, &em[emlen-hlen]);
 }
-int rsa_pkcs_verify(mpz_t sign, RSA_Key * pKey, uint8_t* msg, int mlen)
+int rsa_pkcs_verify(const mpz_t sign, RSA_Key * pKey, const uint8_t* msg, int mlen)
 {
     int md = MD_SHA256;
     const MDigest* m= digest_select(md);
@@ -157,11 +158,12 @@ int rsa_pkcs_verify(mpz_t sign, RSA_Key * pKey, uint8_t* msg, int mlen)
     m->digest(msg, mlen, digest);
     return rsa_pkcs_verify_hash(sign, pKey, digest);
 }
-int rsa_pkcs_verify_hash(mpz_t sign, RSA_Key * pKey, uint8_t* digest)
+int rsa_pkcs_verify_hash(const mpz_t sig, RSA_Key * pKey, const uint8_t* digest)
 {
-    rsa_encrypt(sign, pKey);
     int xlen = pKey->klen/MPZ_LIMB_BITS;
-
+    mpz_limb sign[xlen] MPZ_ALIGN;
+    mpz_mov(sign, sig, xlen);
+    rsa_encrypt(sign, pKey);
     mpz_limb em[xlen] MPZ_ALIGN;
     pkcs_encode(MD_SHA256, (uint8_t*)em, pKey->klen>>3, digest);
     return mpz_equ(em, sign, xlen);
@@ -199,7 +201,7 @@ static int rsa_decrypt(mpz_t cipher, RSA_PrivateKey* pKey)
     mpz_to_octets(cipher, m, xlen);
     return 0;
 }
-int rsa_pkcs_sign(mpz_t sign, RSA_PrivateKey * pKey, uint8_t* msg, int mlen)
+int rsa_pkcs_sign(const mpz_t sign, RSA_PrivateKey * pKey, const uint8_t* msg, int mlen)
 {
     int md = MD_SHA256;
     const MDigest* m= digest_select(md);
@@ -211,8 +213,35 @@ int rsa_pkcs_sign(mpz_t sign, RSA_PrivateKey * pKey, uint8_t* msg, int mlen)
 
     mpz_to_octets(sign, sign, pKey->klen/MPZ_LIMB_BITS);
     rsa_decrypt(sign, pKey);
+    return rsa_pkcs_sign_hash(sign, pKey, digest);
+}
+int rsa_pkcs_sign_hash(const mpz_t sign, RSA_PrivateKey * pKey, const uint8_t* digest)
+{
+    pkcs_encode(MD_SHA256, (uint8_t*)sign, pKey->klen>>3, digest);
+    mpz_to_octets(sign, sign, pKey->klen/MPZ_LIMB_BITS);
+    rsa_decrypt(sign, pKey);
     return 0;
 }
+RSA_PrivateKey *rsa_private_key_new(int klen){
+    void* d = malloc(sizeof(RSA_PrivateKey)+5*(klen>>4));
+    RSA_PrivateKey *pKey = d;
+    pKey->klen = klen;
+    d+= sizeof(RSA_PrivateKey);
+    pKey->p = d + 0*(klen>>4);
+    pKey->q = d + 1*(klen>>4);
+    pKey->dP = d + 2*(klen>>4);
+    pKey->dQ = d + 3*(klen>>4);
+    pKey->qInv = d + 4*(klen>>4);
+    return pKey;
+}
+RSA_Key *rsa_key_new(int klen){
+    void* d = malloc(sizeof(RSA_Key)+(klen>>3));
+    RSA_Key *Key = d;
+    Key->klen = klen;
+    Key->n = d + sizeof(RSA_Key);
+    return Key;
+}
+
 #if 0
 static inline unsigned int char2bin(char ch) {
     unsigned int val=0;

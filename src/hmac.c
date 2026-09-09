@@ -21,8 +21,23 @@ int hash_file(const MDigest* md, FILE* fp, off_t size, uint8_t* hash){
     md->init(ctx);
     off_t offs = 0;
     while ((size - offs) > 0x400 ) {
-        int n = fread(data, 1u, 0x400u, fp);
+        size_t n = fread(data, 1u, 0x400u, fp);
         md->update(ctx, data, n);
+        offs += n;
+    }
+    int n = fread(data, 1u, size-offs, fp);
+    md->update(ctx, data, n);
+    md->final (ctx, hash, md->hash_len);
+    return 0;
+}
+int hash_file_data(const MDigest* md, FILE* fp, uint8_t* data, off_t size, size_t chunk_sz, uint8_t* hash){
+    void* ctx = __builtin_alloca(md->ctx_size);
+    md->init(ctx);
+    off_t offs = 0;
+    while ((size - offs) > chunk_sz ) {
+        size_t n = fread(data, 1u, chunk_sz, fp);
+        md->update(ctx, data, n);
+        data += n;
         offs += n;
     }
     int n = fread(data, 1u, size-offs, fp);

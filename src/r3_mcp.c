@@ -314,6 +314,7 @@ Prompts:
 
 */
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -360,13 +361,14 @@ struct _MCP {
     const char* server_name;
     const char* server_version;
     const char* protocol_version;// должна быть согласована с клиентом
-    GSList* config;     // содержимое MCP.json, разобранный формат
+    GOptionEntry* entries;// Список опций main, должен содержать все аргументы tools
+    GSList* config;     // содержимое MCP.json, разобранный формат JsonNode*
     GSList* tools;      // MCP_tool  поиск функции по имени инструмента
-    GSList* resources;  // поиск функции по схеме URI. Основная схема: `file://`
+    GSList* resources;  // поиск функции по схеме URI. Основная схема: `file://` с корнем `CWD`
     // client state:
     uint32_t subscription_filter;
     enum _LogLevel log_level;
-    
+    GString* str;       // динамический буфер 
     // \see stream server api
     void  *fd;
     int  (*recv )(void* h,       uint8_t*, size_t );
@@ -404,8 +406,7 @@ struct _MCP_prompt {// цели и решаемые задачи
     const char* description;// что делать 
     GOptionEntry* entries;  // список аргументов задания
 };
-MCP_t* mcp_server_init(MCP_t* mcp, char* content);
-
+// notifications
 int mcp_tools_list_changed(MCP_t* mcp);
 int mcp_prompts_list_changed(MCP_t* mcp);
 int mcp_resources_list_changed(MCP_t* mcp);
@@ -420,7 +421,7 @@ int mcp_message(MCP_t* mcp, const char* logger, const char* log_level,  const ch
 #define _MCP_NAMESPACE \
     TAG($id),TAG($anchor),TAG($defs),TAG($ref),TAG($schema),TAG($comment),\
     TAG(jsonrpc),TAG(id),TAG(method),TAG(params),TAG(result),TAG(error),\
-    TAG(mcp),TAG(type),TAG(name),TAG(title),TAG(description),\
+    TAG(mcp),TAG(type),TAG(name),TAG(title),TAG(description),TAG(_meta),TAG(progressToken),\
     TAG(items),TAG(minItems),TAG(maxItems),TAG(uniqueItems),\
     TAG(protocolVersion), TAG(capabilities), TAG(serverInfo), TAG(instructions),\
     TAG(tools),TAG(prompts),TAG(resources),TAG(resourceTemplates),\
@@ -453,8 +454,7 @@ static void __attribute__((constructor)) _tag_init()
 }
 #undef  TAG
 #define ID(name) tags[MCP_TAG_##name]
-
-extern int json_escape(char *buf, const char *src, size_t len);
+static GString* json_escape(GString *buf, const char *src, size_t len);
 
 /*! \brief Json-reference выбрать из схемы `#/$defs/{name}` по ссылке от корня документа
  */
@@ -479,18 +479,24 @@ static JsonNode* json_reference_node(JsonNode* node, const char *ref) {
     }
     return NULL;
 }
-int mcp_stdio_send(void* fd, const uint8_t* data, size_t len){
-    fputs(data, (FILE*)fd);
-    return 0;
+static int mcp_stdio_send(void* fd, const uint8_t* data, size_t len){
+    int n = fwrite(data, 1, len, (FILE*)fd);
+    fflush((FILE*)fd);
+    return n;
 }
 MCP_t* mcp_server_init(MCP_t* mcp, char* content){
     JsonNode* config_node = json_value (content, NULL, NULL);
+    if (config_node==NULL) return NULL;
+    if (mcp==NULL) mcp = g_malloc(sizeof(MCP_t));
     mcp->config = config_node->value.list;
     mcp->protocol_version = json_get_string(mcp->config , ID(protocolVersion), "0.1");
     GSList* serverInfo = json_get_array(mcp->config, ID(serverInfo));
-    mcp->server_name = json_get_string(serverInfo, ID(name), "");
+    mcp->server_name    = json_get_string(serverInfo, ID(name), "");
     mcp->server_version = json_get_string(serverInfo, ID(version), "0.1");
     mcp->send = mcp_stdio_send;
+    mcp->fd  = stdout;
+    mcp->str = g_string_sized_new(0x1000*2);// буфер составления пакетов
+    mcp->entries = NULL; // \see add group_entries
 
     if (0) {// отладка 
         printf("protocolVersion: %s\n", mcp->protocol_version);
@@ -499,6 +505,59 @@ MCP_t* mcp_server_init(MCP_t* mcp, char* content){
     }
     return mcp;
 }
+static GOptionEntry* _group_entries(GSList* arguments, GOptionEntry* entries){
+    int len = g_slist_length(arguments);
+    GOptionEntry* group_entries = g_malloc0((len+1)*sizeof(GOptionEntry));
+    GOptionEntry* group_entry = group_entries;
+    GSList* list = arguments;
+    while (list) {
+        JsonNode* arg = list->data;
+        const char* name = NULL;
+        if (arg->type==JSON_STRING) {
+            name = arg->value.s;
+        } else 
+        if (arg->type==JSON_OBJECT) {
+            name = g_quark_to_string(arg->tag_id);
+        }
+        if (name) {
+            GOptionEntry* entry = entries;
+            while (entry->long_name && strcmp(entry->long_name, name)!=0) entry++;
+            if (entry->long_name) {// запись найдена
+                *group_entry++ = *entry;// копируем
+            } else if (arg->type==JSON_OBJECT) {// заполнить поля по описанию
+
+            } else {// не найдена, надо выдать ошибку
+            }
+        }
+        list = list->next;
+    }
+    return group_entries;
+}
+int mcp_server_add_group_options(MCP_t* mcp, GOptionContext * opt_context, GOptionEntry* entries) 
+{
+    if (mcp==NULL) return -1;
+    mcp->entries = entries;
+    GSList*tools = json_get_array(mcp->config, ID(prompts));
+    while (tools) {
+        JsonNode* tool = tools->data;
+        if (tool->type==JSON_OBJECT){
+            const char* tool_name = json_get_string(tool->value.list, ID(name), NULL);
+            const char* title = json_get_string(tool->value.list, ID(title), NULL);
+            const char* description = json_get_string(tool->value.list, ID(description), NULL);
+            GSList* arguments = json_get_array(tool->value.list, ID(arguments));
+            GOptionEntry* group_entries = _group_entries(arguments, entries);
+            GOptionGroup* group = g_option_group_new(tool_name, title, description, NULL, NULL);
+            g_option_group_add_entries(group, group_entries);
+            g_option_context_add_group(opt_context, group);
+        }
+        tools = tools->next;
+    }
+    const char* instructions = json_get_string(mcp->config, ID(instructions), NULL);
+    if (instructions)
+        g_option_context_set_description(opt_context, instructions);
+    return 0;
+}
+// {"jsonrpc":"2.0","id":1,"method":"initialize"}
 void mcp_initialize(MCP_t* mcp, const char* name){
     char buf[512];
     int offs = 0;
@@ -506,22 +565,19 @@ void mcp_initialize(MCP_t* mcp, const char* name){
         "\"params\":{\"protocolVersion\":\"" MCP_VERSION "\",\"capabilities\":{},\"clientInfo\":{\"name\":\"%s\",\"version\":\"1.0\"}}}\n", name);
     mcp->send(mcp->fd, buf, offs);
 }
-int mcp_tool_info(char* buf, const GOptionEntry* entry, const char** required)
+GString* mcp_tool_info(GString* buf, const GOptionEntry* entry, const char** required)
 {
-    int offs = 0;
-    // offs+= sprintf(buf+offs, "\"name\":\"%s\", \"description\":\"%s\","
-    //         "\"inputSchema\":{\"type\":\"object\",\"properties\": {",
-    //         tool->name, tool->description ? tool->description : "");
-    // GOptionEntry* entry = tool->entries;
     for (int i = 0; entry[i].long_name; i++) {
         const char* type=NULL;
         const char* items="";
         switch (entry[i].arg) {
         default: 
-        case G_OPTION_ARG_STRING: type = "string";  break;
+        case G_OPTION_ARG_CALLBACK: break;
         case G_OPTION_ARG_NONE:   type = "boolean"; break;
         case G_OPTION_ARG_INT:    type = "integer"; break;
+        case G_OPTION_ARG_INT64:  type = "integer"; break;
         case G_OPTION_ARG_DOUBLE: type = "number";  break;
+        case G_OPTION_ARG_STRING: type = "string";  break;
         case G_OPTION_ARG_FILENAME: 
             type = "string";  
             items = ",\"format\":\"path\"";
@@ -536,8 +592,9 @@ int mcp_tool_info(char* buf, const GOptionEntry* entry, const char** required)
             break;
         }
 
-        if (i) buf[offs++] = ',';
-        offs+= sprintf(buf+offs, "\"%s\":{\"type\":\"%s\", \"description\":\"%s\"%s",   entry[i].long_name, type, entry[i].description, items);
+        if (i) g_string_append_c(buf, ',');
+        g_string_append_printf(buf, "\"%s\":{\"type\":\"%s\", \"description\":\"%s\"%s",
+            entry[i].long_name, type, entry[i].description, items);
 
         const char *s = entry[i].arg_description;
         if (s && s[0]!='\0') {
@@ -545,102 +602,163 @@ int mcp_tool_info(char* buf, const GOptionEntry* entry, const char** required)
             const char *e = s + slen;
             if (e-s>2 && s[0] == '/' && e[-1] == '/') 
             {// если /^...$/ - регулярное выражение, "pattern":
-                offs+= sprintf(buf+offs, "\"pattern\":");
-                offs+= json_escape(buf+offs, s+1, e-s-2);
+                buf = g_string_append(buf, "\"pattern\":");
+                buf = json_escape(buf, s+1, e-s-2);
             } else
             if ((e = strchr(s, '|')) != NULL) 
             {// если задано перечислением вариантов, то "enum":
-                offs += sprintf(buf + offs, ",\"enum\":[");
+                buf = g_string_append(buf, ",\"enum\":[");
                 do {
-                    buf[offs++] = '"';
-                    strncpy(buf+offs, s, e-s);
-                    offs+= e-s;
-                    buf[offs++] = '"';
-                    buf[offs++] = ',';
+                    buf = g_string_append_c(buf, '"');
+                    buf = g_string_append_len(buf, s, e-s);
+                    buf = g_string_append_c(buf, '"');
+                    buf = g_string_append_c(buf, ',');
                     s = e+1; 
                 } while ((e = strchr(s, '|')) != NULL);
-                buf[offs++] = '"';
-                strcpy(buf+offs, s);
-                offs+= strlen(s);
-                buf[offs++] = '"';
-                buf[offs++] = ']';                
+                buf = g_string_append_c(buf, '"');
+                buf = g_string_append  (buf, s);
+                buf = g_string_append_c(buf, '"');
+                buf = g_string_append_c(buf, ']');
             } else
             if (strchr(s, '|') != NULL)
             {// если задано диапазоном, то "maximum", "minimum" 
 
             } else 
             {// если задано значением, то "default" 
-                offs += sprintf(buf + offs, ",\"default\":");
-                offs += json_escape(buf + offs, s, slen);
+                buf = g_string_append(buf, ",\"default\":");
+                buf = json_escape(buf, s, slen);
             }
         }
-        buf[offs++] = '}';
+        buf = g_string_append_c(buf, '}');
     }
-    buf[offs++] = '}';
+    buf = g_string_append_c(buf, '}');
     if (required) {
-        offs+= sprintf(buf+offs, ",\"required\":[");
+        buf = g_string_append(buf, ",\"required\":[");
         const char** r = required;
         while (*r) {// список полей
-            offs+= sprintf(buf+offs, "\"%s\"", *r);
+            buf = g_string_append_c(buf, '"');
+            buf = g_string_append  (buf, *r);
+            buf = g_string_append_c(buf, '"');
             r++;
         }
-        buf[offs++] = ']';
+        buf = g_string_append_c(buf, ']');
     }
-    buf[offs++] = '}';
-    buf[offs]=0;
-    return offs;
+    return g_string_append_c(buf, '}');
 }
-static char* _comma(char* buf){
-    if (buf[-1]!='{' && buf[-1]!='[') *buf++=',';
+/* Экранирует src[0..len) в JSON-строку с кавычками.
+ * Возвращает число записанных байт (включая кавычки), без '\0'.
+ * buf должен быть достаточно большим. 
+ * \sa g_strescape()
+ */
+static GString* json_escape(GString *buf, const char *src, size_t len)
+{
+    buf = g_string_append_c(buf, '"');
+    for (size_t i = 0; i < len && src[i]; i++) {
+        unsigned char c = (unsigned char)src[i];
+        char esc = 0;
+        switch (c) {
+        case '"':  esc = '"';  break;
+        case '\\': esc = '\\'; break;
+        case '\n': esc = 'n';  break;
+        case '\r': esc = 'r';  break;
+        case '\t': esc = 't';  break;
+        case '\b': esc = 'b';  break;
+        case '\f': esc = 'f';  break;
+        default:
+            // if (c < 0x20) {
+            //     offs += sprintf(buf + offs, "\\u%04x", c);
+            //     continue;
+            // }
+            break;
+        }
+
+        if (esc) {
+            g_string_append_c(buf, '\\');
+            g_string_append_c(buf, esc);
+        } else {
+            g_string_append_c(buf, c);
+        }
+    }
+    return g_string_append_c(buf, '"');
+}
+
+static GString* _comma(GString* buf){
+    if (buf->str[buf->len-1]!='{' && buf->str[buf->len-1]!='[') 
+        buf = g_string_append_c(buf, ',');
     return buf;
 }
-static char* _append_open (char* buf, const char* tagname){
+static GString* _append_tag (GString* buf, const char* tagname){
     buf = _comma(buf);
-    return buf + sprintf(buf, "\"%s\":{", tagname);
-}
-static char* _append_close(char* buf){
-    *buf++='}';
+    g_string_append_printf(buf, "\"%s\":", tagname);
     return buf;
 }
-static char* _append(char* buf, const char* tagname, const char* value){
+static GString* _append_open (GString* buf, const char* tagname){
     buf = _comma(buf);
-    return buf + sprintf(buf, "\"%s\":\"%s\"", tagname, value);
+    if (tagname)
+    g_string_append_printf(buf, "\"%s\":", tagname);
+    return g_string_append_c(buf, '{');
 }
-static char* _append_esc(char* buf, const char* tagname, const char* text){
-    buf += sprintf(buf, "\"%s\":", tagname);
-    buf += json_escape(buf, text, -1);
+static GString* _append_close(GString* buf){
+    return g_string_append_c(buf, '}');
+}
+static GString* _append(GString* buf, const char* tagname, const char* value){
+    buf = _comma(buf);
+    g_string_append_printf(buf, "\"%s\":\"%s\"", tagname, value);
     return buf;
 }
-static char* _append_any(char* buf, const char* tagname, const char* value){
+static GString* _append_esc(GString* buf, const char* tagname, const char* text){
     buf = _comma(buf);
-    return buf + sprintf(buf, "\"%s\":%s", tagname, value);
-}
-static char* _append_int(char* buf, const char* tagname, int value){
-    buf = _comma(buf);
-    return buf + sprintf(buf, "\"%s\":%d", tagname, value);
-}
-static char* _append_num(char* buf, const char* tagname, double value){
-    buf = _comma(buf);
-    return buf + sprintf(buf, "\"%s\":%g", tagname, value);
-}
-static char* _append_bool(char* buf, const char* tagname, int value){
-    buf = _comma(buf);
-    return buf + sprintf(buf, "\"%s\":%s", tagname, value?"true":"false");
-}
-static char* _append_c  (char* buf, const char c){
-    *buf++ = c;
+    g_string_append_printf(buf, "\"%s\":", tagname);
+    buf = json_escape(buf, text, -1);
     return buf;
 }
-static char* _append_raw(char* buf, const char* data){
-    return buf + sprintf(buf, "%s", data);
+static GString* _append_any(GString* buf, const char* tagname, const char* value){
+    buf = _comma(buf);
+    g_string_append_printf(buf, "\"%s\":%s", tagname, value);
+    return buf;
+}
+static GString* _append_int(GString* buf, const char* tagname, int64_t value){
+    buf = _comma(buf);
+    g_string_append_printf(buf, "\"%s\":%"PRId64, tagname, value);
+    return buf;
+}
+static GString* _append_uint(GString* buf, const char* tagname, uint64_t value){
+    buf = _comma(buf);
+    g_string_append_printf(buf, "\"%s\":%"PRIu64, tagname, value);
+    return buf;
+}
+static GString* _append_num(GString* buf, const char* tagname, double value){
+    buf = _comma(buf);
+    g_string_append_printf(buf, "\"%s\":%g", tagname, value);
+    return buf;
+}
+static GString* _append_bool(GString* buf, const char* tagname, int value){
+    buf = _comma(buf);
+    g_string_append_printf(buf, "\"%s\":%s", tagname, value?"true":"false");
+    return buf;
+}
+static inline GString* _append_raw(GString* buf, const char* data){
+    return g_string_append(buf, data);
+}
+static inline GString* _append_c(GString* buf, char c){
+    return g_string_append_c(buf, c);
+}
+static GString* _append_printf(GString* buf, char* tagname, const char* format, ... ){
+    buf = _comma(buf);
+    g_string_append_printf(buf, "\"%s\":", tagname);
+    va_list args;
+    va_start(args, format);
+    g_string_append_vprintf(buf, format, args);
+    va_end(args);
+    return buf;
 }
 // если находит ссылку {$ref:"string"}, то подставляет значение из #/$defs
-static char* _append_node(char* buf, const char* tagname, JsonNode* node){
+static GString* _append_node(GString* buf, const char* tagname, JsonNode* node){
     if (node==NULL) return buf;
     JsonNode* root = NULL;
     buf = _comma(buf);
     if (tagname)// при работе с массивами
-        buf += sprintf(buf, "\"%s\":", tagname);
+        g_string_append_printf(buf, "\"%s\":", tagname);
     if (node->type== JSON_OBJECT) {
         buf = _append_c(buf, '{');
         GSList * list = node->value.list;
@@ -662,16 +780,16 @@ static char* _append_node(char* buf, const char* tagname, JsonNode* node){
         buf = _append_c(buf, ']');
     } else
     if (node->type== JSON_BOOL) {
-        buf += sprintf(buf, "%s", node->value.b?"true":"false");
+        g_string_append_printf(buf, "%s", node->value.b?"true":"false");
     } else 
     if (node->type== JSON_INT) {
-        buf += sprintf(buf, "%"PRId64, node->value.i);
+        g_string_append_printf(buf, "%"PRId64, node->value.i);
     } else 
     if (node->type== JSON_UINT) {
-        buf += sprintf(buf, "%"PRIu64, node->value.u);
+        g_string_append_printf(buf, "%"PRIu64, node->value.u);
     } else 
     if (node->type== JSON_FLOAT) {
-        buf += sprintf(buf, "%g", node->value.f);
+        g_string_append_printf(buf, "%g", node->value.f);
     } else 
     if (node->type== JSON_STRING) {
         if (root!=NULL && node->tag_id == tags[MCP_TAG_$ref]){// dereference node
@@ -683,7 +801,7 @@ static char* _append_node(char* buf, const char* tagname, JsonNode* node){
                 list = list->next;
             }
         } else {
-            buf += json_escape(buf, node->value.s, -1);
+            buf = json_escape(buf, node->value.s, -1);
         }
     } else {
 
@@ -691,38 +809,23 @@ static char* _append_node(char* buf, const char* tagname, JsonNode* node){
     return buf;
 }
 // сообщение об ошибке {jsonrpc:"2.0", id:, error: {code, message }}
-static char* mcp_error(char *pdu, int code, const char *message) {
-    char *p = pdu;
+static GString* mcp_error(GString *pdu, int code, const char *message) {
+    GString *p = pdu;
     p = _append_int(p, "code", code);
     p = _append(p, "message", message);
     return p;
 }
-// отослать сообщение клиенту
-int mcp_message(MCP_t* mcp, const char* logger, const char* log_level,  const char* message){
-    char buf[256];
-    char* p = buf;
-    p = _append_c(p, '{');
-    p = _append(p, "jsonrpc", "2.0");
-    p = _append(p, "method", "notifications/message");
-    p = _append_open(p, "params");
-    // параметром может быть "_meta" - optional
-    if (logger)
-    p = _append(p, "logger", logger);
-    p = _append(p, "level", log_level);
-    p = _append_esc(p, "data", message);
-    p = _append_c(p, '}');
-    p = _append_c(p, '}');
-    return mcp->send(mcp->fd, buf, p - buf);
-}
-
-int mcp_tools_call(MCP_t *mcp, char *pdu, const char *result, int is_error)
+GString* mcp_tools_call(MCP_t *mcp, GString *pdu, const char *result, int is_error)
 {
-    char *p = pdu;
+    GString *p = pdu;
     p = _append_raw (p, "\"content\":[{\"type\":\"text\",\"text\":");
-    p+= json_escape(p, result ? result : "", -1);
+    if (result)
+        p = json_escape(p, result, -1);
+    else
+        p = _append_raw (p, "\"\"");
     p = _append_raw (p, "}],");
     p = _append_bool(p, "isError", is_error);
-    return p - pdu;
+    return p;
 }
 /*! \brief добавить новый инструмент в список */
 int mcp_tools_new(MCP_t* mcp, const char *tool_name, MCPToolFunc callback, void* user_data, GDestroyNotify destroy){
@@ -736,16 +839,37 @@ int mcp_tools_new(MCP_t* mcp, const char *tool_name, MCPToolFunc callback, void*
     if ((mcp->subscription_filter & FLAG_TOOLS)==0) return 0;
     return mcp_tools_list_changed(mcp);
 }
-// добавить новый ресурс в список
+/*! \brief добавить новый ресурс в список */
 int mcp_resource_new(MCP_t* mcp, const char* uri){
 
     if ((mcp->subscription_filter & FLAG_RESOURCES)==0) return 0;
     return mcp_resources_list_changed(mcp);
 }
-// отослать уведомлении об обновлении ресурса
+// Все "notifications/*" должны отсылаться методом _notify, на своем буфере
+static int _notify(MCP_t * mcp, GString* p) {
+    int n = mcp->send(mcp->fd, p->str, p->len);
+    g_string_free(p, TRUE);
+    return n;
+}
+// отослать сообщение клиенту
+int mcp_message(MCP_t* mcp, const char* logger, const char* log_level,  const char* message){
+    GString* p = g_string_sized_new(256);
+    p = _append_c(p, '{');
+    p = _append(p, "jsonrpc", "2.0");
+    p = _append(p, "method", "notifications/message");
+    p = _append_open(p, "params");
+    // параметром может быть "_meta" - optional
+    if (logger)// -- optional
+    p = _append(p, "logger", logger);
+    p = _append(p, "level", log_level);
+    p = _append_esc(p, "data", message);
+    p = _append_c(p, '}');
+    p = _append_c(p, '}');
+    return _notify(mcp, p);
+}
+// отослать уведомлении об обновлении ресурса URI
 int mcp_resources_updated(MCP_t* mcp, const char* uri){
-    char buf[256];
-    char* p = buf;
+    GString* p = g_string_sized_new(256);
     p = _append_c(p, '{');
     p = _append(p, "jsonrpc", "2.0");
     p = _append(p, "method", "notifications/resources/updated");
@@ -754,41 +878,38 @@ int mcp_resources_updated(MCP_t* mcp, const char* uri){
     p = _append(p, "uri", uri);
     p = _append_c(p, '}');
     p = _append_c(p, '}');
-    return mcp->send(mcp->fd, buf, p - buf);
+    return _notify(mcp, p);
 }
 int mcp_resources_list_changed(MCP_t* mcp){
-    char buf[128];
-    char* p = buf;
+    GString* p = g_string_sized_new(128);
     p = _append_c(p, '{');
-    p = _append(p, "jsonrpc", "2.0");
+    p = _append (p, "jsonrpc", "2.0");
     p = _append(p, "method", "notifications/resources/list_changed");
     // параметром может быть "_meta" - optional
     p = _append_c(p, '}');
-    return mcp->send(mcp->fd, buf, p - buf);
+    return _notify(mcp, p);
 }
 int mcp_prompts_list_changed(MCP_t* mcp){
-    char buf[128];
-    char* p = buf;
+    GString* p = g_string_sized_new(128);
     p = _append_c(p, '{');
     p = _append(p, "jsonrpc", "2.0");
     p = _append(p, "method", "notifications/prompts/list_changed");
     // параметром может быть "_meta" - optional
     p = _append_c(p, '}');
-    return mcp->send(mcp->fd, buf, p - buf);
+    return _notify(mcp, p);
 }
+/*! "notifications/tools/list_changed" */ 
 int mcp_tools_list_changed(MCP_t* mcp){
-    char buf[128];
-    char* p = buf;
+    GString* p = g_string_sized_new(128);
     p = _append_c(p, '{');
     p = _append(p, "jsonrpc", "2.0");
     p = _append(p, "method", "notifications/tools/list_changed");
     // параметром может быть "_meta"
     p = _append_c(p, '}');
-    return mcp->send(mcp->fd, buf, p - buf);
+    return _notify(mcp, p);
 }
 int mcp_subscriptions_ack(MCP_t* mcp){
-    char buf[512];
-    char* p = buf;
+    GString* p = g_string_sized_new(256);
     p = _append_c(p, '{');
     p = _append(p, "jsonrpc", "2.0");
     p = _append(p, "method", "notifications/subscriptions/acknowledged");
@@ -800,17 +921,17 @@ int mcp_subscriptions_ack(MCP_t* mcp){
     // array(string): resourceSubscriptions - выдает уведомления notifications/resources/updated
     p = _append_c(p, '}');
     p = _append_c(p, '}');
-    return mcp->send(mcp->fd, buf, p - buf);
+    return _notify(mcp, p);
 }
 /*! \brief
     \param progress - [0,total]
     \param total - Total number of items to process (or total progress required), if known. 
     \param message - An optional message describing the current progress.
     \param token - [string, integer], A progress token, used to associate progress notifications with the original request.
+    \note Thread-safe
  */
 int mcp_progress_notify(MCP_t* mcp, float progress, float total, const char* message, JsonNode* token){
-    char buf[512];
-    char* p = buf;
+    GString* p = g_string_sized_new(512);
     p = _append_c(p, '{');
     p = _append(p, "jsonrpc", "2.0");
     p = _append(p, "method", "notifications/progress");
@@ -829,11 +950,10 @@ int mcp_progress_notify(MCP_t* mcp, float progress, float total, const char* mes
     p = _append_esc(p, "message", message);
     p = _append_c(p, '}');
     p = _append_c(p, '}');
-    return mcp->send(mcp->fd, buf, p- buf);
+    return _notify(mcp, p);
 }
 int mcp_cancelled(MCP_t* mcp, const char* reason, JsonNode* request_id){
-    char buf[512];
-    char* p = buf;
+    GString* p = g_string_sized_new(256);
     p = _append_c(p, '{');
     p = _append(p, "jsonrpc", "2.0");
     p = _append(p, "method", "notifications/cancelled");
@@ -849,12 +969,20 @@ int mcp_cancelled(MCP_t* mcp, const char* reason, JsonNode* request_id){
     p = _append(p, "reason", reason);
     p = _append_c(p, '}');
     p = _append_c(p, '}');
-    return mcp->send(mcp->fd, buf, p- buf);
-
+    return _notify(mcp, p);
 }
-/*! \brief
+GOptionEntry* _get_entry(GOptionEntry* ops, GQuark name_id) {
+    const char* name = g_quark_to_string(name_id);
+    for(;ops->long_name;ops++) {
+        if (strcmp(ops->long_name, name)==0) break;
+    }
+    return ops;
+}
+/*! \brief Вызвать исполнение инструмента 
+
+    Функция заполняет параметры в опциях лишь устанавливает флаг запуска инструмента, не запускает функцию.
     \return длина данных в буфере или 0 в случае ошибки */
-static int mcp_server_tools_call(MCP_t *mcp, char *pdu, JsonNode *params, GError **error)
+static GString* mcp_server_tools_call(MCP_t *mcp, GString *pdu, JsonNode *params, GError **error)
 {
     const char *name = json_get_string(params->value.list, ID(name), NULL);
     if (!name) {
@@ -866,14 +994,65 @@ static int mcp_server_tools_call(MCP_t *mcp, char *pdu, JsonNode *params, GError
     for (GSList *l = mcp->tools; l; l = l->next) {
         struct _MCP_tool *tool = l->data;
         if (strcmp(tool->name, name) == 0 && tool->func) {
-            GSList *args = json_get_array(params->value.list, ID(arguments));
+            JsonNode *_meta = json_get_node(params->value.list, ID(_meta));
+            JsonNode *progressToken=NULL;
+            if (_meta && _meta->type==JSON_OBJECT) 
+                progressToken = json_get_node(_meta->value.list, ID(progressToken));// integer or string
+            GSList *arguments = json_get_array(params->value.list, ID(arguments));
+            //
+            GSList *list = arguments;
+            if (mcp->entries)
+            while(list) {
+                JsonNode* arg = list->data;
+                GOptionEntry* entry = _get_entry(mcp->entries, arg->tag_id);
+                if (arg->type==JSON_BOOL && entry->arg==G_OPTION_ARG_NONE){
+                    *(bool*)entry->arg_data = arg->value.b;
+                } else
+                if (arg->type==JSON_INT && entry->arg==G_OPTION_ARG_INT){
+                    *(int*)entry->arg_data = arg->value.i;
+                } else
+                if (arg->type==JSON_INT && entry->arg==G_OPTION_ARG_INT64){
+                    *(int64_t*)entry->arg_data = arg->value.i;
+                } else
+                if (arg->type==JSON_FLOAT && entry->arg==G_OPTION_ARG_DOUBLE){
+                    *(double*)entry->arg_data = arg->value.f;
+                } else
+                if (arg->type==JSON_STRING
+                && (entry->arg==G_OPTION_ARG_STRING || entry->arg==G_OPTION_ARG_FILENAME)){
+                    /// \todo удалить предыдущее значение
+                    if (*(char**)entry->arg_data) 
+                        g_free(*(char**)entry->arg_data);
+                    *(char**)entry->arg_data = g_strdup(arg->value.s);
+                } else
+                if (arg->type==JSON_ARRAY /* of "string" */
+                && (entry->arg==G_OPTION_ARG_STRING_ARRAY || entry->arg==G_OPTION_ARG_FILENAME_ARRAY)){
+                    if (*(char***)entry->arg_data) 
+                        g_strfreev(*(char***)entry->arg_data);
+                    int len = g_slist_length(arg->value.list);
+                    char** strv = g_malloc((len+1)*sizeof(char*));
+                    GSList* l = arg->value.list;
+                    for(int i=0; i<len; i++){
+                        JsonNode *n = l->data;
+                        strv[i] = n->value.s;
+                        l = l->next;
+                    }
+                    strv[len] = NULL;
+                    *(char***)entry->arg_data = strv;
+                } else {
+                    // не поддерживаем
+                }
+                list = list->next;
+            }
+
             /* func пишет текст в t->data или возвращает через out-param — упростим: */
-            int res = tool->func(name, args, tool->data, error);
-            if (*error==NULL)
-                return mcp_tools_call(mcp, pdu, "", res);
-            else { 
-                *error = g_error_new(ID(mcp), MCP_ERR_PARAMS, "Unknown tool: %s", name);
-                return 0;
+            if (tool->func) {
+                int res = tool->func(name, arguments, tool->data, error);
+                if (*error==NULL)
+                    return mcp_tools_call(mcp, pdu, "", res);
+                else { 
+                    *error = g_error_new(ID(mcp), MCP_ERR_PARAMS, "Unknown tool: %s", name);
+                    return 0;
+                }
             }
         }
     }
@@ -881,7 +1060,7 @@ static int mcp_server_tools_call(MCP_t *mcp, char *pdu, JsonNode *params, GError
     *error = g_error_new_literal(ID(mcp), MCP_ERR_PARAMS, "unknown tool");
     return 0;
 }
-static int mcp_server_prompts_get(MCP_t *mcp, char *pdu, JsonNode *params, GError **error)
+static GString* mcp_server_prompts_get(MCP_t *mcp, GString *pdu, JsonNode *params, GError **error)
 {
     const char *name = json_get_string(params->value.list, ID(name), NULL);
     if (!name) {
@@ -890,13 +1069,14 @@ static int mcp_server_prompts_get(MCP_t *mcp, char *pdu, JsonNode *params, GErro
     }
     const char *descr = "Run diagnostics"; /* TODO найти в mcp->config prompts[] */
 // список сообщений чередующиеся записи role
-    char *p = pdu;
+    GString *p = pdu;
     p = _append(p, "description", descr);
     p = _append_raw(p, ",\"messages\":[{\"role\":\"user\",\"content\":{");
     p = _append(p, "type", "text");
+    /// \todo bash/jinja templates
     p = _append_esc(p, "text", descr);
     p = _append_raw(p, "}}]");
-    return p - pdu;
+    return p;
 }
 
 /*! \brief проверить, что путь существует не выходит за пределы CWD getcwd() */
@@ -905,7 +1085,7 @@ static int json_safe_path(const char *path) {
     /* опционально: realpath + strncmp(cwd) */
     return 1;
 }
-static int mcp_server_resources_read(MCP_t *mcp, char *pdu, JsonNode *params, GError **error)
+static GString* mcp_server_resources_read(MCP_t *mcp, GString *pdu, JsonNode *params, GError **error)
 {
     const char *uri = json_get_string(params->value.list, ID(uri), NULL);
     if (!uri) {
@@ -930,30 +1110,30 @@ static int mcp_server_resources_read(MCP_t *mcp, char *pdu, JsonNode *params, GE
     if (!g_file_get_contents(path, &text, &len, error))
         return 0;
 
-    char *p = pdu;
+    GString *p = pdu;
     p = _append_raw(p, "\"contents\":[{");
     p = _append(p, "uri", uri);
     p = _append(p, "mimeType", "text/plain");
     p = _append_esc(p, "text", text);// если на стеке не собирается, разбить на фрагменты/страницы
     p = _append_raw(p, "}]");
     g_free(text);
-    return p - pdu;
+    return p;
 }
-static int mcp_server_resources_subscribe(MCP_t *mcp, char *pdu, JsonNode* params, GError** error)
+static GString* mcp_server_resources_subscribe(MCP_t *mcp, GString *pdu, JsonNode* params, GError** error)
 {
     const char *uri = json_get_string(params->value.list, ID(uri), NULL);
-    return 0;
+    return pdu;
 }
-static int mcp_server_resources_unsubscribe(MCP_t *mcp, char *pdu, JsonNode* params, GError** error)
+static GString* mcp_server_resources_unsubscribe(MCP_t *mcp, GString *pdu, JsonNode* params, GError** error)
 {
     const char *uri = json_get_string(params->value.list, ID(uri), NULL);
-    return 0;
+    return pdu;
 }
-static int mcp_server_logging_set_level(MCP_t *mcp, char *pdu, JsonNode* params, GError** error)
+static GString* mcp_server_logging_set_level(MCP_t *mcp, GString *pdu, JsonNode* params, GError** error)
 {
     const char *log_level = json_get_string(params->value.list, ID(level), NULL);
     mcp->log_level = 0;
-    return 0;
+    return pdu;
 }
 
 
@@ -961,8 +1141,8 @@ static int mcp_server_logging_set_level(MCP_t *mcp, char *pdu, JsonNode* params,
  *  pdu указывает на место ПОСЛЕ {"jsonrpc":"2.0","id":...,"result":{
  *  Возвращает число записанных байт.
  */
-int mcp_server_discover(MCP_t *mcp, char* pdu) {
-    char * p = pdu;
+static GString* mcp_server_discover(MCP_t *mcp, GString* pdu) {
+    GString * p = pdu;
     GSList *list = mcp->config;
     p = _append(p,"protocolVersion", mcp->protocol_version);
     JsonNode *caps = json_get_node(mcp->config, ID(capabilities));//"#/capabilities"
@@ -988,28 +1168,24 @@ int mcp_server_discover(MCP_t *mcp, char* pdu) {
         p = _append(p,"version",  mcp->server_version);
         p = _append_close(p);
     }
-    return p - pdu;
+    return p;
 }
 /*! \brief Дописать result для tools/list.
  *  pdu — позиция внутри "result":{ ... }
  *  Конфиг обязан содержать #/tools (массив).
  *  Возвращает число записанных байт.
  */
-static int mcp_server_tools_list(MCP_t *mcp, char *pdu) {
-    char * p = _append_node(pdu, "tools", json_get_node(mcp->config, ID(tools)));// "#/tools"
-    return p - pdu;
+static GString* mcp_server_tools_list(MCP_t *mcp, GString *pdu) {
+    return _append_node(pdu, "tools", json_get_node(mcp->config, ID(tools)));// "#/tools"
 }
-static int mcp_server_prompts_list(MCP_t *mcp, char *pdu) {
-    char * p = _append_node(pdu, "prompts", json_get_node(mcp->config, ID(prompts)));// "#/prompts"
-    return p - pdu;
+static GString* mcp_server_prompts_list(MCP_t *mcp, GString *pdu) {
+    return _append_node(pdu, "prompts", json_get_node(mcp->config, ID(prompts)));// "#/prompts"
 }
-static int mcp_server_resources_list(MCP_t *mcp, char *pdu) {
-    char * p = _append_node(pdu, "resources", json_get_node(mcp->config, ID(resources)));// "#/resources"
-    return p - pdu;
+static GString* mcp_server_resources_list(MCP_t *mcp, GString *pdu) {
+    return _append_node(pdu, "resources", json_get_node(mcp->config, ID(resources)));// "#/resources"
 }
-static int mcp_server_resources_templates_list(MCP_t *mcp, char *pdu) {
-    char *p = _append_node(pdu, "resourceTemplates", json_get_node(mcp->config, ID(resourceTemplates)));
-    return p - pdu;
+static GString* mcp_server_resources_templates_list(MCP_t *mcp, GString *pdu) {
+    return _append_node(pdu, "resourceTemplates", json_get_node(mcp->config, ID(resourceTemplates)));
 }
 // stateless server reply
 int mcp_server_reply(MCP_t* mcp, char* data, size_t dlen) 
@@ -1017,91 +1193,119 @@ int mcp_server_reply(MCP_t* mcp, char* data, size_t dlen)
     GError* error=NULL;
     JsonNode* node = json_value(data, NULL, NULL);
     // json_schema_validate();
-
+    if (node==NULL) return -1;
     JsonNode* node_id  = json_get_node(node->value.list, ID(id));// или строка или число
-    if(node_id==NULL || !(node_id->type==JSON_STRING || node_id->type==JSON_INT))
-        return 0; // если не указан id, не обрабатываем сообщение
+    if(node_id==NULL || !(node_id->type==JSON_STRING || node_id->type==JSON_INT)){
+        return -1; // если не указан id, не обрабатываем сообщение
+    }
     const char* method = json_get_string(node->value.list, ID(method), NULL);
-    if (method==NULL) return -1; // ошибка формата запроса
-    int offs=0;
-    char buf[1536];
-    char* p = buf;
+    if (method==NULL) {
+        error = g_error_new_literal(ID(mcp), MCP_ERR_NO_METHOD, "Method not found");
+    }
+    JsonNode* params = json_get_node(node->value.list, ID(params));
     // сформировать шапку
-    p = _append_raw(p, "{\"jsonrpc\":\"2.0\"");
-    p = _append_node(p, "id", node_id);
-    char* p_error = p; // позиция записи result/error для отката
-    p = _append_raw(p, ",\"result\":{");
+    GString* p = g_string_truncate(mcp->str, 0);
+    p = _append_raw (p, "{\"jsonrpc\":\"2.0\"");
 
+    p = _append_node(p, "id", node_id);
+    size_t p_error = p->len; // позиция записи result/error для отката
+    p = _append_open(p, "result");
+    if (error) {
+    } else
     if (strcmp(method, "initialize")==0
     ||  strcmp(method, "server/discover")==0)
     {// "required": ["capabilities", "clientInfo", "protocolVersion"],
-        p += mcp_server_discover(mcp, p);
+        p = mcp_server_discover(mcp, p);
     } else
     if (strcmp(method, "subscriptions/listen")==0){
         // send "notifications/subscriptions/acknowledged",
     } else
-    if (strcmp(method, "notifications/initialized")==0){// ничего
+    if (strncmp(method, "notifications/", 14)==0){
+        if (strcmp(method+14, "initialized")==0){// ничего
+            return 0;
+        } else
+        if (strcmp(method+14, "roots/list_changed")==0){// ничего
+            return 0;
+        } else
+        if (strcmp(method+14, "cancelled")==0){// reason, requestId
+            return 0;
+        }
+        
+    } else
+    if (strcmp(method, "ping")==0){
+        // пустой отклик типа `result:{}` -- Ack
     } else
     if (strncmp(method, "prompts/", 8)==0){
         if (strcmp(method+8, "list")==0){
-            p += mcp_server_prompts_list(mcp, p);
+            p = mcp_server_prompts_list(mcp, p);
         }else 
         if (strcmp(method+8, "get")==0){
-            JsonNode* params = json_get_node(node->value.list, ID(params));
-            p += mcp_server_prompts_get(mcp, p, params, &error);
-        }
+            p = mcp_server_prompts_get(mcp, p, params, &error);
+        } else
+            return 0;
     } else
     if (strncmp(method, "tools/", 6)==0){
         if (strcmp(method+6, "list")==0){
-            p += mcp_server_tools_list(mcp, p);
+            p = mcp_server_tools_list(mcp, p);
         } else 
         if (strcmp(method+6, "call")==0){
-            JsonNode* params = json_get_node(node->value.list, ID(params));
-            p += mcp_server_tools_call(mcp, p, params, &error);
-        }
+            p = mcp_server_tools_call(mcp, p, params, &error);
+        } else
+            return 0;
     } else 
     if (strncmp(method, "resources/", 10)==0){
         if (strcmp(method+10, "list")==0){
-            p += mcp_server_resources_list(mcp, p);
+            p = mcp_server_resources_list(mcp, p);
         } else 
         if (strcmp(method+10, "read")==0){
-            JsonNode* params = json_get_node(node->value.list, ID(params));
-            p += mcp_server_resources_read(mcp, p, params, &error);
+            p = mcp_server_resources_read(mcp, p, params, &error);
         } else 
         if (strcmp(method+10, "templates/list")==0){
-            p += mcp_server_resources_templates_list(mcp, p);
+            p = mcp_server_resources_templates_list(mcp, p);
         } else 
         if (strcmp(method+10, "subscribe")==0){// это из другого протокола ... 2025-11-25
-            JsonNode* params = json_get_node(node->value.list, ID(params));
-            p += mcp_server_resources_subscribe(mcp, p, params, &error);
+            p = mcp_server_resources_subscribe(mcp, p, params, &error);
         } else
         if (strcmp(method+10, "unsubscribe")==0){
-            JsonNode* params = json_get_node(node->value.list, ID(params));
-            p += mcp_server_resources_unsubscribe(mcp, p, params, &error);
-        }
+            p = mcp_server_resources_unsubscribe(mcp, p, params, &error);
+        } else
+            return 0;
+    } else
+    if (strcmp(method, "completion/complete")==0){
+    } else
+    if (strcmp(method, "logging/setLevel")==0){
+        p = mcp_server_logging_set_level(mcp, p, params, &error);
     } else {
-        error = g_error_new_literal(ID(mcp), -32601, "Method not found");
+        error = g_error_new_literal(ID(mcp), MCP_ERR_NO_METHOD, "Method not found");
     }
     if (error) {// заполнить сообщение, перезаписать 
-        p = p_error; // восстановить указатель записи после id
-        p = _append_raw(p, "\"error\":{");
-        p = mcp_error(p_error, error->code, error->message);
-    }
-    p = _append_raw(p, "}}\n"); // одна скобка закрывает result/error, вторая {id:... result/error:{}}
-    return mcp->send(mcp->fd, buf, p-buf);
+        p = g_string_truncate(p, p_error); // восстановить указатель записи после id
+        p = _append_open(p, "error");
+        p = mcp_error(p, error->code, error->message);
+        p = _append_c(p, '}');
+    } else 
+        p = _append_c(p, '}');
+    p = _append_raw(p, "}\n"); // одна скобка закрывает result/error, вторая {id:... result/error:{}}
+    return mcp->send(mcp->fd, p->str, p->len);
 }
 #define BUFFER_SZ 1536
 int mcp_service(MCP_t *mcp)
 {
+    static int once = 0;
+    if (mcp==NULL) return once = 1-once;//
     char  buf[BUFFER_SZ];
     size_t len  = 0;
     while (fgets(buf, sizeof(buf), stdin) != NULL) {
         if (buf[0] == '\n') continue;// пустая строка
-        mcp_server_reply(mcp, buf, BUFFER_SZ);
+        int res = mcp_server_reply(mcp, buf, BUFFER_SZ);
+        // if (mcp->str->len) mcp->send(mcp, str->str, str->len);
+        // if (mcp->state==ST_TOOLS_CALL) return 1;// выход с последующим возвращением
     }
     return 0; /* EOF на stdin */
 }
-
+GString* mcp_get_buffer(MCP_t* mcp){// забирает буфер для заполнения
+    return atomic_exchange(&mcp->str, NULL);
+}
 /* enum _LogLevel
 0       Emergency   : system is unusable
 1       Alert       : action must be taken immediately
@@ -1126,76 +1330,247 @@ static const char* _log_level_names[] = {// в порядке  GLogLevelFlags
 void g_log_mcp_handler (const char *log_domain, GLogLevelFlags log_level, 
     const char *message, void *unused_data)
 {
-    char buf[1536];
-    int offs = 0;
+    GString* buf = g_string_sized_new(512);
     int fd = (intptr_t)unused_data;
-    offs += sprintf(buf+offs, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"%s\",", 
+    g_string_append_printf(buf, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"%s\",", 
         _log_level_names[__builtin_ctz((G_LOG_LEVEL_MASK&log_level)>>2)]);
     if (log_domain)
-        offs += sprintf(buf+offs, ",\"logger\":\"%s\",", log_domain);
-    offs += sprintf(buf+offs, "\"data\":");
-    offs += json_escape(buf+offs, message, -1);
-    offs += sprintf(buf+offs, "}}\n");
-    int n = write(fd, message, offs);
-    if (n!=offs){}
+        buf = _append(buf, "logger", log_domain);
+    buf = _append_raw(buf, ",\"data\":");
+    buf = json_escape(buf, message, -1);
+    buf = _append_raw(buf, "}}\n");
+    int n = write(fd, buf->str, buf->len);
+    if (n!=buf->len){}
+    g_string_free(buf, TRUE);
 }
-/* \brief Json format - форматирование для целей отладки сообщений
+
+
+#define HTML_SYNTAX "<[%]>\" \t\r\n"
+#define JSON_SYNTAX "{[:,-]}\" \t\r\n"
+#define YAML_SYNTAX "{[:,]}|>#\"\' \t\r\n"
+#define BASH_SYNTAX "{}[]()|&;<>$`\\\"'# \t\r\n"
+#define MARKDOWN_SYNTAX "#*_`~[]()!|>- \t\r\n\\"
+#define SP ' '
+enum _format { FORMAT_JSON, FORMAT_YAML, FORMAT_HTML };
+static int _offset(const char* s, const char**e, int depth) {
+    if (s[0]!='\n') return 1;
+    s++; 
+    while(depth>0 && s[0]==' ' && s[1]==' ') {
+        s+=2, depth--;
+    }
+    if (depth==0) *e = s;
+    return depth==0;
+}
+
+/*! копировать строки сохраняя форматирование, многострочный текст
+ */
+static void yaml_text(GString* buf, const char * s, const char** tail, int depth, bool preformatted)
+{
+    int fold = 0;
+    // g_string_append_c(buf, '"');
+    while (_offset(s, &s, depth))
+    {
+        if (fold) {// сжимает пробелы при сшивании строк в режиме !preformatted
+            char ch = buf->str[buf->len-1];
+            if (ch!=' ') g_string_append_c(buf, ' ');
+            fold = 0;
+        }
+
+        size_t len = strcspn(s, "\n");
+        g_string_append_len(buf, s, len); 
+        s+=len;
+        if (s[0]=='\0') break;
+        if (s[0]=='\n') {
+            if (preformatted) {
+                while (s[1]=='\n') {
+                    s++;
+                    g_string_append_len(buf, "\n",1);
+                }
+                g_string_append_len(buf, "\n",1);
+            } else 
+                if (s[1]=='\n') {
+                    do {
+                        s++;
+                        g_string_append_len(buf, "\n",1);
+                    } while (s[1]=='\n');
+                } else
+                    fold = 1;// проверить пробелы на следующем цикле
+        }
+    }
+    // g_string_append_c(buf, '"');
+    *tail = s;
+}
+/*! \brief Json format - форматирование для целей отладки сообщений
+    \param highlight - подсветка синтаксиса
+
+    \todo добавить чередование цветов на скобках.
+    \todo опция выбора списка спец символов под json|yaml
+
    Поведение:
     * игнорирует все пробелы/переводы строк в исходнике;
     * вставляет '\n' и отступы по 2-3 пробела;
     * сохраняет строки, числа, true/false/null без изменений;
+  Markdown
+    '#' — заголовки (нужно посмотреть, сколько # подряд и есть ли пробел после).
+    '*', _ — курсив/жирный (нужно считать количество и смотреть парность/контекст).
+    '`' — инлайн-код или fenced code block (тройные ```).
+    `[]` / `()` — ссылки и изображения.
+    `!` — начало изображения ![...](...).
+    `|` — таблицы.
+    `>`, `-` — цитаты и списки.
+    `\` — экранирование.
+  Bash
+    $ — переменные ($VAR, ${...}, $(...)).
+    ` — command substitution (устаревший стиль).
+    # — комментарии (только если это начало токена).
+    кавычки ", ', \ — строки.
+    |, &, ;, >, < — операторы.
 */
-int json_format(GString* str, const char* s){
-    // GString* str = g_string_sized_new(2048);
-    const int tab_offset = 3;
+int json_format(GString* str, const char* s, int highlight, int format){
+    g_string_truncate(str, 0);
+    // if (!str) str = g_string_sized_new(2048);
+    // const int highlight = 1;
+    // чередование цветов на скобках
+    const char* syntax = JSON_SYNTAX;
+    const char* brace_color[] = {"\e[93m", "\e[95m", "\e[94m", "\e[96m"};
+    if (format==FORMAT_YAML) syntax = YAML_SYNTAX;
+    int offset = 0;
+    const int tab_offset = 2;
     int tab=0;
+    bool key=0, value=false;
     const char* p = s;
+    size_t len=0;
+    while(s[0]==' ' && s[1]==' ') {
+        s+=2, offset++;
+    }    
     while (*s) {
-        size_t len = strcspn(s, "{[:,]}\" \t\r\n");
-        p = s+len;
-        g_string_append_len(str, s, len);
+    next_token:
+        len = strcspn(s, syntax);// while ()
+        if (len > 0) {
+        // обычный текст / идентификатор / число
+        // здесь можно проверить, не ключевое ли это слово
+            // size_t start = str->len;// позиция начала записи, где должна располагаться цветовая разметка
+            // if (highlight) g_string_append_len(str, "\e[30m", 5); // потом цвет подправим
+            g_string_append_len(str, s, len);
+            s = s+len;
+            if (format==FORMAT_YAML && *s==' ') {// трамбовать пробелы
+                s++;
+                while(*s==' ') s++;
+                // добавить или заменить пробел на _
+                if (*s=='\n'){
+                    yaml_text(str, s, &s, offset+1, false);
+                } 
+                if (*s=='\0') break;
+                if (*s==':') {// многострочный
+                } else
+                {
+                    g_string_append_c(str, SP);
+                    goto next_token;// YAML_TOKEN " #\n"
+                } 
+            } 
+            p = s;
+            // может быть ':' '\n'
+        } else
+            p = s+len;
         switch(p[0]){
         case '[':
         case '{':
-            tab++;
+        case '(':
+            if (highlight) g_string_append_len(str, brace_color[tab%3], 5);
             g_string_append_c(str, p[0]);
+            if (highlight) g_string_append(str, "\e[m");
+            tab++;
             g_string_append_printf(str, "\n%*s", tab*tab_offset, "");
             p++;
             break; 
         case ',':// добавить перенос строки
+            if (highlight) g_string_append(str, "\e[1;37m");
             g_string_append_c(str, p[0]);
+            if (highlight) g_string_append(str, "\e[m");
             g_string_append_printf(str, "\n%*s", tab*tab_offset, "");
             p++;
             break; 
         case '"':// выделение строки
-            s = p;
+            s = p++;
             while (*p) {
+                if (*p == '"') { p++; break; }
+                if (*p == '\\' && p[1]) p++;
                 p++;
-                if (*p == '\\' && p[1]) {
-                    p ++;
-                    continue;
-                }
-                if (*p == '"')  break;
             }
-            p++;
+            // key/value
+            if (highlight) g_string_append_len(str, (p[0]==':')?"\e[32m":"\e[96m", 5);
             g_string_append_len(str, s, p-s);
+            if (highlight) g_string_append(str, "\e[m");
             break;
         case ':':// добавить пробел
+            if (highlight) g_string_append(str, "\e[37m");
             g_string_append_c(str, p[0]);
+            if (highlight) g_string_append(str, "\e[m");
             g_string_append_c(str, ' ');
             p++;
+            if (format == FORMAT_YAML) {
+                if (p[0]=='\n') {
+                    // depth++;
+                } else
+                if (p[0]==' ' ) {
+                    p++;
+                    if (p[0]=='|') {// выделить блок с форматированием
+                        p++;
+                        yaml_text(str, p, &p, offset+1, true);
+                    }
+                    else
+                    if (p[0]=='>') {// выделить блок
+                        p++;
+                        yaml_text(str, p, &p, offset+1, false);
+                    } else
+                    {
+                        yaml_text(str, p, &p, offset+1, false);
+                    }
+                }
+            }
             break;
-        case '\t':// игнорировать пробелы в исходной строке
-        case '\r':
         case '\n':
+            p++;
+            if (format == FORMAT_YAML) {
+                g_string_append_c(str, '\n');
+                offset = 0;
+                while (p[0]==' ' && p[1]==' ') { p+=2; offset++; }
+            }
+            //fwrite(str->str, 1, str->len, stdout); g_string_truncate(str, 0);
+            break;
+        case '\r':
+        case '\t':// игнорировать пробелы в исходной строке
+            p++;
+            break;
         case ' ' : p++;
             break;
         case ']':
         case '}':
-            tab--;
+        case ')':
+            if (tab>0) tab--;
             g_string_append_printf(str, "\n%*s", tab*tab_offset, "");
+            if (highlight) g_string_append_len(str, brace_color[tab%3], 5);
             g_string_append_c(str, p[0]);
+            if (highlight) g_string_append(str, "\e[m");
             p++;
+            break;
+        case '#': // YAML коммент до конца строки
+            s = p++;
+            while (*p) if (*p++ == '\n') break;
+            if (highlight) g_string_append(str, "\e[37m");
+            g_string_append_len(str, s, p-s);
+            if (highlight) g_string_append(str, "\e[m");
+            break;
+        case '\'':// YAML выделение строки в одинарных кавычках
+            s = p++;
+            while (*p) {
+                if (*p++ == '\'')
+                    if(*p == '\'') p++;
+                    else break;
+            }
+            if (highlight) g_string_append(str, "\e[36m");
+            g_string_append_len(str, s, p-s);
+            if (highlight) g_string_append(str, "\e[m");
             break;
         
         default: 
@@ -1209,6 +1584,25 @@ int json_format(GString* str, const char* s){
 
     return 0;
 }
+#if defined(TEST_HIGHLIGHT)
+#include <locale.h>
+int main(int argc, char* argv[]){
+    setlocale(LC_ALL, "ru_RU.UTF-8");
+    setlocale(LC_NUMERIC, "C");
+    if (argc<2) return -1;
+    char* path = argv[1];
+    char* content;
+    size_t length;
+    if (!g_file_test(path, G_FILE_TEST_EXISTS)) return -1;
+    if (!g_file_get_contents(path, &content, &length, NULL)) return -1;
+    GString* str = g_string_sized_new(0x1000);
+    json_format(str, content, true, FORMAT_YAML);
+    fwrite(str->str, 1, str->len, stdout);
+    g_string_free(str, TRUE);
+    g_free(content);
+    return 0;
+}
+#endif
 /*! \brief Сжатие методом удаления пробелов
    Поведение:
     * игнорирует все пробелы/переводы строк в исходнике;
@@ -1216,7 +1610,7 @@ int json_format(GString* str, const char* s){
 int json_compress(GString* str, const char* s){
     const char* p = s;
     while (*s) {
-        size_t len = strcspn(s, "{[:,]}\" \t\r\n");
+        size_t len = strcspn(s, JSON_SYNTAX);// todo ускорить по таблице как g_ascii_is*
         p = s+len;
         g_string_append_len(str, s, len);
         switch(p[0]){
@@ -1226,16 +1620,12 @@ int json_compress(GString* str, const char* s){
         case ' ' : p++;
             break;
         case '"':// выделение строки
-            s = p;
+            s = p++;
             while (*p) {
+                if (*p == '"') { p++; break; }
+                if (*p == '\\' && p[1]) p++;
                 p++;
-                if (*p == '\\' && p[1]) {
-                    p ++;
-                    continue;
-                }
-                if (*p == '"')  break;
             }
-            p++;
             g_string_append_len(str, s, p-s);
             break;
         default: 
@@ -1251,7 +1641,8 @@ int json_compress(GString* str, const char* s){
 }
 /*! \brief Подставляет в строку шаблоны
    Поведение:
-    * выделяет шаблоны ${name} в исходнике;
+    * выделяет шаблоны ${name}  -- подстановка параметра bash-style
+    * выделяет шаблоны {{name}} -- выражение jinja-style
  */
 int json_template(GString* str, const char* s){
     const char* p = s;
@@ -1408,6 +1799,143 @@ int json_string_format(unsigned format_id, const char *str)
         return -1;  /* неизвестный format — по JSON Schema обычно ignore */
     }
 }
+
+#if 0
+/*! \brief Создание узла дерева документа
+ */
+static int yaml_element_new(char* s, char** tail, int parent_offset)
+{
+    // YamlNode* elem=NULL;
+    if (g_ascii_isalnum(s[0]) || s[0]=='"' || s[0]=='_' || 
+		s[0]=='/' || s[0]=='$' || s[0]=='{' // Тэги
+	) {
+        char* name = s;
+        if (s[0]=='"') {
+            name++,s++;
+            while(s[0]!='\0' && s[0]!='"' && s[0]!='\n'/* && s[1]==':'*/) s++;
+        } else{
+            while(s[0]!='\0' && s[0]!=':' && s[0]!='\n') s++;
+		}
+		char ch = s[0]; s[0] = '\0';
+        JsonNode* elem = json_new(JSON_STRING);
+		elem->tag_id = g_quark_from_string(name);
+		s[0] = ch;
+		if (ch) s++;
+        if (ch=='\n' || ch=='\0'){
+		} else {
+			if (ch=='"' && s[1]==':') s+=2;
+			while (s[0]==' ') s++;
+			char* value = s;
+			while(s[0]!='\0' /*&& s[0]!='\r'*/ && s[0]!='\n') s++;
+			if (value != s) {
+                if (value[0]=='-' && g_ascii_isdigit(value[1])) {
+                    char* end =NULL;
+                    elem->value.i = strtoll(value, &end, 10);// преобразовать в int или number
+                    if (value[0]=='.') {
+                        elem->value.f = elem->value.u +  strtod(value, &end);
+                        elem->type = JSON_FLOAT;
+                    } else
+                        elem->type = JSON_INT;
+                } else 
+                if (g_ascii_isdigit(value[0])) {
+                    char* end =NULL;
+                    if (value[0]=='0' && value[1]=='x')
+                        elem->value.u = strtoull(value+2, &end, 16);
+                    else {
+                        elem->value.u = strtoull(value, &end, 10);// преобразовать в uint или number
+                        if (end[0]=='.') {
+                            elem->value.f = strtod(value, &end);
+                            elem->type = JSON_FLOAT;
+                        } else
+                            elem->type = JSON_UINT;
+                    }
+                } else 
+                if (strncmp("true",value,4)==0) {
+                    elem->value.b = 1;
+                    elem->type = JSON_BOOL;
+                } else 
+                if (strncmp("false",value,4)==0) {
+                    elem->value.b = 0;
+                    elem->type = JSON_BOOL;
+                } else 
+                if (value[0]=='~' || strncmp("null",value, 5)==0) {
+                    elem->value.b = 0;
+                    elem->type = JSON_NULL;
+                } else 
+				if (value[0]=='{') {// набор параметров дописать
+                    elem->type = JSON_OBJECT;
+                } else
+				if (value[0]=='[') {// набор параметров перечисление строк
+                    elem->type = JSON_ARRAY;
+				} else
+				if (value[0]=='"') {// строка содержит спец. символы
+					elem->value.s = yaml_string_decode(value, s-value);
+                    elem->type = JSON_STRING;
+				} else
+				if (value[0]=='|') {// строка с форматированием и переносом '\\'
+					if (value[1]=='-') ;
+					if (s[0]=='\n') s++;
+					elem->value.s = yaml_string(NULL, s, &s, parent_offset+2, '\n');
+                    elem->type = JSON_STRING;
+				} else
+				if (value[0]=='>') {// тег
+					if (value[1]=='-') ;// модификатор
+					if (s[0]=='\n') s++;
+					elem->value.s = yaml_string(NULL, s, &s, parent_offset+2, ' ');
+                    elem->type = JSON_STRING;
+				} else {
+					elem->value.s = yaml_string(value, s, &s, parent_offset+2, ' ');
+                    elem->type = JSON_STRING;
+				}
+			} else {// пустое значение
+
+			}
+		}
+        //if (s[0]=='\r') s++;
+        if (s[0]=='\n') s++;
+
+    } else {
+		return (-9);
+	}
+    if (tail) *tail = s;
+    return 0;
+}
+
+void json_node_append(GSList** parents, JsonNode*node, int depth) {
+    g_slist_append(parents[depth], node);
+    parents[depth+1] = node;
+}
+/*! \brief Разбор строки в стиле YAML
+ */
+JsonNode* yaml_parse(const char* s,const char** tail, GError**error)
+{
+    JsonNode* root = json_new(JSON_OBJECT);
+    GSList* parents[8]={0};// ограниченная глубина
+    while (s[0]!='\0'){
+        int offset=0;// отступ вначале строки
+        while(s[0]==' ' && s[1]==' ') { s+=2, offset++; }
+        if (offset==0 && s[0]=='#') {// comment до конца строки
+            s+=2;
+            while (s[0]!='\0' && s[0]!='\n') s++;
+            if (s[0]=='\n') s++;
+            continue;
+        }
+        if (s[0]=='-' && s[1]==' ') {// элемент списка
+            s+=2;
+            JsonNode*node = yaml_element_new(s, &s, offset+2);
+            json_node_append(parents, node, offset);
+        } else
+        //if (g_ascii_isalpha(s[0]))
+        {// пара ключ: значение, может начаться с '/' '$'
+            // выделить имя, если после имени :
+            JsonNode*node = yaml_element_new(s, &s, offset+2);
+			json_node_append(parents, node, offset);
+        }
+    }
+    if (tail) *tail = s;
+    return root;
+}
+#endif
 #if 0
 /*! Сформировать параметр arg_description на основе схемы */
 char* json_arg_description(const JsonSchemaBin* schema){
@@ -1642,8 +2170,13 @@ int main(int argc, char* argv[]){
     puts(str->str);
     printf(" -- JSON Format test --\n");
     g_string_truncate(str, 0);
-    json_format(str, sample_test_json);
+    json_format(str, sample_test_json, 1);
     puts(str->str);
+    printf(" -- JSON Format test --\n");
+    g_string_truncate(str, 0);
+    json_format(str, sample_mcp_json, 1);
+    puts(str->str);
+
 
     printf(" -- MCP init --\n");
     g_string_truncate(str, 0);

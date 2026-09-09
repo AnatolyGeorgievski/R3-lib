@@ -1,5 +1,5 @@
 #include <glib.h>
-
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -7,12 +7,43 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-int g_file_get_contents (const char  *filename, char **contents, size_t *length, GError **error)
+char *g_build_filename (const char *first, ...)
+{
+    va_list ap;
+    size_t n = 0;
+    const char *s;
+
+    va_start(ap, first);
+    for (s = first; s; s = va_arg(ap, const char *))
+        n += __builtin_strlen(s);
+    va_end(ap);
+    char *out = g_malloc(n + 1);
+    if ( !out ) return NULL;
+
+    char *p = out;
+    va_start(ap, first);
+    int sep = 0;
+    for (s = first; s; s = va_arg(ap, const char *)) {
+        if (*s=='\0') continue;
+        if (sep && s[0] != '/') *p++ = '/';
+        while (*s == '/' && sep) s++;   /* схлопнуть // */
+        while (*s) *p++ = *s++;
+        sep = 1;
+    }
+    va_end(ap);
+    *p = '\0';
+    return out;
+}
+int g_file_get_contents(const char *filename, char **contents, size_t *length, GError **error)
 {  
   *contents = NULL;
   if (length) *length = 0;
   struct stat stat_buf;
-  int fd = open (filename, O_RDONLY /*| O_BINARY  | O_CLOEXEC */);// O_BINARY useful on Cygwin
+  int flags = O_RDONLY;
+  #if defined( O_BINARY )
+    flags |= O_BINARY;
+  #endif
+  int fd = open (filename, flags/* | O_CLOEXEC */);// O_BINARY useful on Cygwin
   if (fd < 0) return false;
   if (fstat (fd, &stat_buf) < 0){
     close(fd);
@@ -20,8 +51,12 @@ int g_file_get_contents (const char  *filename, char **contents, size_t *length,
   }
   if (stat_buf.st_size > 0 && S_ISREG (stat_buf.st_mode)) {
     size_t size = stat_buf.st_size;
-    char* buf = malloc (size+1);
-    // printf(" load %zu b\n", size);
+#if 0
+    void *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);   /* после mmap fd больше не нужен */
+    if (map == MAP_FAILED) return 0;
+#endif
+    char* buf = g_malloc (size+1);
     size_t offs=0;
     do {
       int chunk = read(fd, buf+offs, size-offs);
@@ -29,14 +64,14 @@ int g_file_get_contents (const char  *filename, char **contents, size_t *length,
       offs += chunk;
     } while (offs < size);
     *contents = buf;
-    buf[size] = '\0';
-    if (length) *length = size;
+    buf[offs] = '\0';
+    if (length) *length = offs;
     close(fd);
     return true;
   }
   return false;
 }
-int g_file_set_contents (const char  *filename, const char *contents, ssize_t length, GError **error){
+int g_file_set_contents(const char *filename, const char *contents, ssize_t length, GError **error){
   int res = 0;
   int flags =  O_CREAT | O_WRONLY | O_TRUNC;
 #if defined(__linux__) // может быть POSIX

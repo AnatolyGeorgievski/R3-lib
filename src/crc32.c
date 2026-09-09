@@ -44,7 +44,31 @@ struct _CRC_ctx {
 	poly64x2_t KF3;//!< fold by 3
 	poly64x2_t KF4;//!< fold by 4
 };
-
+// CRC-32C (Castagnoli)
+static const struct _CRC_ctx CRC32C_ctx= {
+.KBP = {0x4869EC38DEA713F1, 0x105EC76F1},
+.KF4 = {0x740EEF02, 0x9E4ADDF8},
+.KF3 = {0x1C291D04, 0xDDC0152B},
+.KF2 = {0x3DA6D0CB, 0xBA4FC28E},
+.K12 = {0xF20C0DFE, 0x493C7D27},
+.K34 = {
+[ 1] = {0xBF818109, 0xF838CD50},// x^{-25}, x^{-89}
+[ 2] = {0x780D5A4D, 0x51DDE21E},// x^{-17}, x^{-81}
+[ 3] = {0xFE2B5C35, 0xBC77A5AA},// x^{-9}, x^{-73}
+[ 4] = {0x05EC76F1, 0xC915EA3B},// x^{-1}, x^{-65}
+[ 5] = {0x01000000, 0xA9A3F760},// x^{7}, x^{-57}
+[ 6] = {0x00010000, 0x616F3095},// x^{15}, x^{-49}
+[ 7] = {0x00000100, 0xA738873B},// x^{23}, x^{-41}
+[ 8] = {0x00000001, 0xA9CDDA0D},// x^{31}, x^{-33}
+[ 9] = {0xF26B8303, 0xBF818109},// x^{39}, x^{-25}
+[10] = {0x13A29877, 0x780D5A4D},// x^{47}, x^{-17}
+[11] = {0xA541927E, 0xFE2B5C35},// x^{55}, x^{-9}
+[12] = {0xDD45AAB8, 0x05EC76F1},// x^{63}, x^{-1}
+[13] = {0x38116FAC, 0x01000000},// x^{71}, x^{7}
+[14] = {0xEF306B19, 0x00010000},// x^{79}, x^{15}
+[15] = {0x68032CC8, 0x00000100},// x^{87}, x^{23}
+[ 0] = {0x493C7D27, 0x00000001},// x^{95}, x^{31}
+}};
 static const struct _CRC_ctx CRC32B_ctx= {
 .KBP = {0xB4E5B025F7011641, 0x1DB710641},
 .KF4 = {0x8F352D95, 0x1D9513D7},
@@ -69,30 +93,30 @@ static const struct _CRC_ctx CRC32B_ctx= {
 [15] = {0xA6770BB4, 0x00000100},// x^{87}, x^{23}
 [ 0] = {0xCCAA009E, 0x00000001},// x^{95}, x^{31}
 }};
-#if 0
-static
-unsigned int 	CRC64B_update_N0(const struct _CRC_ctx * ctx,  unsigned int crc, const uint8_t *data, size_t len){
-	poly64x2_t c = {crc};
-	int blocks = (len+15) >> 4;
-	while (--blocks>0){
-		c^= (poly64x2_t)LOAD128U(data); data+=16;
-		c = CL_MUL128(c, ctx->K12, 0x00) // 128+15 143
-		  ^ CL_MUL128(c, ctx->K12, 0x11);//  64+15  79
-	}
-	len &= 15;
-	if (len){
-		c^= (poly64x2_t)LOAD128U_len(data, len);
-	} else
-		c^= (poly64x2_t)LOAD128U(data);
-	c = CL_MUL128(c, ctx->K34[len], 0x00) // 15+64
-	  ^ CL_MUL128(c, ctx->K34[len], 0x11);// 15
-	poly64x2_t t;
-	t  = CL_MUL128(c, ctx->KBP, 0x00);
-	c ^= CL_MUL128(t, ctx->KBP, 0x10);
-	return c[1];
-}
-#endif
-
+static const struct _CRC_ctx CRC32_ctx= {
+.KBP = {0x04D101DF481B4E5A, 0x04C11DB700000000},
+.KF4 = {0xE6228B11, 0x8833794C},
+.KF3 = {0x8C3828A8, 0x64BF7A9B},
+.KF2 = {0x75BE46B7, 0x569700E5},
+.K12 = {0xE8A45605, 0xC5B9CD4C},// x^{128}, x^{192}
+.K34 = {
+[ 1] = {0x052B9A0400000000, 0x876D81F800000000},// x^{-88}, x^{-24}
+[ 2] = {0x3C5F6F6B00000000, 0x1ACA48EB00000000},// x^{-80}, x^{-16}
+[ 3] = {0xBE519DF400000000, 0xA9D3E6A600000000},// x^{-72}, x^{-8}
+[ 4] = {0xD02DD97400000000, 0x0000000100000000},// x^{-64}, x^{ 0}
+[ 5] = {0x3C423FE900000000, 0x0000010000000000},// x^{-56}, x^{ 8}
+[ 6] = {0xA3011FF400000000, 0x0001000000000000},// x^{-48}, x^{16}
+[ 7] = {0xFD7384D700000000, 0x0100000000000000},// x^{-40}, x^{24}
+[ 8] = {0xCBF1ACDA00000000, 0x04C11DB700000000},// x^{-32}, x^{32}
+[ 9] = {0x876D81F800000000, 0xD219C1DC00000000},// x^{-24}, x^{40}
+[10] = {0x1ACA48EB00000000, 0x01D8AC8700000000},// x^{-16}, x^{48}
+[11] = {0xA9D3E6A600000000, 0xDC6D9AB700000000},// x^{-8}, x^{56}
+[12] = {0x0000000100000000, 0x490D678D00000000},// x^{ 0}, x^{64}
+[13] = {0x0000010000000000, 0x1B280D7800000000},// x^{ 8}, x^{72}
+[14] = {0x0001000000000000, 0x4F57681100000000},// x^{16}, x^{80}
+[15] = {0x0100000000000000, 0x5BA1DCCA00000000},// x^{24}, x^{88}
+[ 0] = {0x04C11DB700000000, 0xF200AA6600000000},// x^{32}, x^{96}
+}};
 static const struct _CRC_ctx CRC16_ctx= {
 .KBP = {0x11303471A041B343, 0x1021000000000000},
 .K12 = {0xAEFC, 0x650B},// x^{128}, x^{192}
@@ -242,6 +266,12 @@ __asm volatile("# LLVM-MCA-END CRC64B_update_N");
 uint32_t update_crc32b(uint32_t crc, const uint8_t * data, size_t length){
     return CRC64B_update_N(&CRC32B_ctx, crc, data, length);
 }
+uint32_t update_crc32c(uint32_t crc, const uint8_t * data, size_t length){
+    return CRC64B_update_N(&CRC32C_ctx, crc, data, length);
+}
+uint32_t update_cksum(uint32_t crc, const uint8_t * data, size_t length){
+    return CRC64_update_N(&CRC32_ctx, (uint64_t)crc<<32, data, length)>>32;
+}
 uint16_t update_crc16(uint16_t crc, const uint8_t * data, size_t length){
     return CRC64_update_N(&CRC16_ctx, (uint64_t)crc<<48, data, length)>>48;
 }
@@ -269,12 +299,32 @@ uint32_t update_crc32b(uint32_t crc, const uint8_t *buffer, size_t size)
 #define CRC32B_XOUT 0xFFFFFFFF
 #define CRC32B_CHEK 0xcbf43926
 
+#define CRC32C_INIT 0xFFFFFFFF
+#define CRC32C_XOUT 0xFFFFFFFF
+#define CRC32C_CHEK 0xe3069283
+
+#define CKSUM_INIT 0x00000000
+#define CKSUM_XOUT 0xFFFFFFFF
+#define CKSUM_CHEK 0x765e7680
+
 #define CRC16_INIT 0xFFFF
 #define CRC16_XOUT 0x0000
 #define CRC16_CHEK 0x29b1
 /*
 CRC-32 Alias: CRC-32/ADCCP, PKZIP
     width=32 poly=0x04c11db7 init=0xffffffff refin=true refout=true xorout=0xffffffff check=0xcbf43926 name="CRC-32"
+CRC-32/BZIP2
+	width=32 poly=0x04c11db7 init=0xffffffff refin=false refout=false xorout=0xffffffff check=0xfc891918 residue=0xc704dd7b name="CRC-32/BZIP2"
+CRC-32/CKSUM
+	width=32 poly=0x04c11db7 init=0x00000000 refin=false refout=false xorout=0xffffffff check=0x765e7680 residue=0xc704dd7b name="CRC-32/CKSUM"
+CRC-32/ISCSI Alias: CRC-32/BASE91-C, CRC-32/CASTAGNOLI, CRC-32/INTERLAKEN, CRC-32C, CRC-32/NVME
+	width=32 poly=0x1edc6f41 init=0xffffffff refin=true refout=true xorout=0xffffffff check=0xe3069283 residue=0xb798b438 name="CRC-32/ISCSI"
+CRC-32/ISO-HDLC
+	width=32 poly=0x04c11db7 init=0xffffffff refin=true refout=true xorout=0xffffffff check=0xcbf43926 residue=0xdebb20e3 name="CRC-32/ISO-HDLC"
+CRC-32/MEF
+	width=32 poly=0x741b8cd7 init=0xffffffff refin=true refout=true xorout=0x00000000 check=0xd2c22f51 residue=0x00000000 name="CRC-32/MEF"
+CRC-24/OPENPGP
+	width=24 poly=0x864cfb init=0xb704ce refin=false refout=false xorout=0x000000 check=0x21cf02 residue=0x000000 name="CRC-24/OPENPGP"
 CRC-16/CCITT-FALSE
     width=16 poly=0x1021 init=0xffff refin=false refout=false xorout=0x0000 check=0x29b1 name="CRC-16/CCITT-FALSE"
 */
@@ -284,6 +334,10 @@ int main(){
 	uint32_t crc;
 	crc = update_crc32b(CRC32B_INIT, test, 9)^CRC32B_XOUT;
 	if (crc == CRC32B_CHEK) printf("CRC32 ok\n");
+	crc = update_cksum(CKSUM_INIT, test, 9)^CKSUM_XOUT;
+	if (crc == CKSUM_CHEK) printf("CKSUM ok\n");
+	crc = update_crc32c(CRC32C_INIT, test, 9)^CRC32C_XOUT;
+	if (crc == CRC32C_CHEK) printf("CRC32C ok\n");
 	crc = update_crc16(CRC16_INIT, test, 9)^CRC16_XOUT;
 	if (crc == CRC16_CHEK) printf("CRC16/CCITT %04X ok\n", crc);
 	return 0;

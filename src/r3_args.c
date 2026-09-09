@@ -72,7 +72,7 @@ void    g_option_context_set_description(GOptionContext *context, const char* de
 void    g_option_context_set_ignore_unknown_options (GOptionContext* context, bool ignore_unknown) {
 
 }
-int json_escape(char *buf, const char *src, size_t len);
+static int json_escape(char *buf, const char *src, size_t len);
 static GOptionGroup* _help_group(GOptionGroup* group, const char* name){
     while (group) {
         if (strcmp(group->name, name)==0) break;
@@ -189,11 +189,12 @@ int     g_option_context_parse (GOptionContext *context, int *argc, char***argv,
             }
             if (entry->long_name == NULL){ // разбор опций help и version
                 if ((arg[1] == '-' && strncmp("help", &arg[2], 4)==0) || arg[1]=='h' || arg[1]=='?'){
-                    GOptionGroup* help_group = arg[6]=='-'?_help_group(context->groups, arg+7): NULL;
-                    if (help_group != NULL){// --help-{group}
-
+                    GOptionGroup* group = arg[6]=='-'?_help_group(context->groups, arg+7): NULL;
+                    if (group) {
+                        printf( "\nGroup '%s' Options:\n%s\n", group->name, group->description);
                     } else
-                    if (strcmp("-mcp", arg+6)==0){ // tools/list
+#if 0
+                    if (strcmp("-mcp", arg+6)==0){ // --help-mcp tools/list
                         char buf[2048];
                         // по всем группам
                         int offs = 0;
@@ -225,6 +226,7 @@ int     g_option_context_parse (GOptionContext *context, int *argc, char***argv,
                         buf[offs]='\0';
                         puts(buf);
                     } else 
+#endif
                     {
                         char buf[1024];
                         printf("Usage:\n $ %s [OPTION...] %s\n", basename((*argv)[0])/*g_get_prgname()*/, context->title);
@@ -258,9 +260,9 @@ int     g_option_context_parse (GOptionContext *context, int *argc, char***argv,
                                 continue;
                             int offs=0;
                             if (entry->short_name) 
-                                offs+= sprintf(buf+offs, " -%c", entry->short_name);
+                                offs+= sprintf(buf+offs, " -%c,", entry->short_name);
                             else  
-                                offs+= sprintf(buf+offs, "   ");
+                                offs+= sprintf(buf+offs, "    ");
                             if (entry->long_name) 
                                 offs+= sprintf(buf+offs, " --%s", entry->long_name);
                             if (entry->arg_description) {
@@ -269,7 +271,7 @@ int     g_option_context_parse (GOptionContext *context, int *argc, char***argv,
                             if (entry->description) {
                                 int tab = 24;
                                 if(offs>tab){
-                                    offs+= sprintf(buf+offs, "  \\\n%*s", tab, "");
+                                    offs+= sprintf(buf+offs, "  \\\n%*s", tab-1, "");
                                     tab = offs;
                                 }
                                 offs+= sprintf(buf+offs, "%*s%s", tab-offs, " ", entry->description);
@@ -352,7 +354,7 @@ void    g_option_group_copy_entries(GOptionGroup *group, const GOptionEntry *ent
  * buf должен быть достаточно большим. 
  * \sa g_strescape()
  */
-int json_escape(char *buf, const char *src, size_t len)
+static int json_escape(char *buf, const char *src, size_t len)
 {
     int offs = 0;
     buf[offs++] = '"';
@@ -389,6 +391,7 @@ int json_escape(char *buf, const char *src, size_t len)
     buf[offs] = '\0';
     return offs;
 }
+#if 1
 static int mcp_tool_info(char* buf, const GOptionEntry* entry, const char** required)
 {
     int offs = 0;
@@ -479,6 +482,7 @@ static int mcp_tool_info(char* buf, const GOptionEntry* entry, const char** requ
     buf[offs]=0;
     return offs;
 }
+#endif
 void		g_option_context_set_help_enabled(GOptionContext *context, bool	help_enabled){
     context->help_enabled = help_enabled;
 }

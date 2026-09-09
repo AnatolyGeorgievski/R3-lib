@@ -137,6 +137,7 @@ _TYPE_FLOAT			=0x15,//	#6.81-big endian, #6.85 little endian
 _TYPE_DOUBLE		=0x25,//	#6.82-big endian, #6.86 little endian
 _TYPE_FLT128		=0x35,//	#6.83  м.б. long double = F64, F64x, F128
 // конструктивные типы
+_TYPE_STRU			=0x20,// короткий синоним
 _TYPE_STRUCT		=0x20,// 
 _TYPE_LIST			=0x40,// односвязный список структурированных данных
 _TYPE_DATA_LIST		=0x50,// все элементы одного типа

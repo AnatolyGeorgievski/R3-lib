@@ -72,7 +72,7 @@ bool g_thread_pool_push (GThreadPool* pool, void* data,  GError** error){
     GSList** prev = &pool->threads;
     GSList* list;
     while (list = *prev) {
-        pthread_t thr = (uintptr_t)list->data;
+        pthread_t thr = (pthread_t)(uintptr_t)list->data;
         void* value=NULL;
         int res = pthread_tryjoin_np(thr, &value);
         if (res == 0){ // есть завершенный тред
@@ -95,7 +95,7 @@ void g_thread_pool_free (GThreadPool* pool, bool immediate, bool wait_){
     GSList** prev = &pool->threads;
     GSList* list;
     while (list = *prev) {
-        pthread_t thr = (uintptr_t)list->data;
+        pthread_t thr = (pthread_t)(uintptr_t)list->data;
         void* value=NULL;
         if (wait_) 
             res = pthread_join(thr, &value);
