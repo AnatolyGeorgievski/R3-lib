@@ -772,8 +772,6 @@ static int pem_get_content(char* content_type, uint8_t *dst, const uint8_t *data
     if (strncmp(s, name, name_len)==0) 
         s+= name_len;
     if (strncmp(s, "-----", 5)==0) s+=5;
-    // while (isspace(s[0])) s++;
-    // if (tail) *tail = s;
     if (content_type) {
         memcpy(content_type, name, name_len); 
         content_type[name_len]='\0';

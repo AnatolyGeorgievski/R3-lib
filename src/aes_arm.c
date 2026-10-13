@@ -34,13 +34,19 @@ struct _Cipher {
 	uint8_t iv[16];
 };
 
-# if defined(__ARM_NEON)
+# if defined(__ARM_NEON) && defined(__ARM_FEATURE_CRYPTO)
 #  include <arm_neon.h>
 # endif
 /* GCC and LLVM Clang, but not Apple Clang */
 # if defined(__ARM_ACLE) || defined(__ARM_FEATURE_CRYPTO)
-#   include <arm_acle.h>
+#  include <arm_acle.h>
 # endif
+
+typedef struct _AES_Ctx AES_Ctx;
+struct _AES_Ctx {
+	uint8x16_t K[10+1];
+	uint8x16_t iv;
+};
 
 static inline uint32_t SubWord(uint32_t x)
 {
@@ -52,11 +58,11 @@ static inline uint32_t SubWord(uint32_t x)
 static inline uint8x16_t InvMixColumns4(uint8x16_t v){
 	return vaesimcq_u8(v);
 }
-typedef struct _AES_Ctx AES_Ctx;
-struct _AES_Ctx {
-	uint8x16_t K[10+1];
-	uint8x16_t iv;
-};
+// typedef struct _AES_Ctx AES_Ctx;
+// struct _AES_Ctx {
+// 	uint8x16_t K[10+1];
+// 	uint8x16_t iv;
+// };
 
 static inline uint8x16_t aes_encrypt_block(AES_Ctx * ctx, uint8x16_t v, const int nr)
 {

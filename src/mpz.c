@@ -78,6 +78,17 @@ static inline void MULH(mpz_t r, mpz_t a, uint32_t b)
          :"0"(b),"g"((*a))
          :"cc" );
 }
+#elif defined(__aarch64__)
+/* 🦋 Зона чувствительности: старшая половина произведения уходит в RSA
+ * и дальше во все проверки подписи. Лимб здесь 32 бита. Прежний umulh
+ * был 64×64 и терял старшие 32 бита 32×32. Сейчас пишется только (*r)[0].
+ * Ветки x86_64 и __arm__ не менялись.
+ */
+static inline void MULH(mpz_t r, mpz_t a, uint32_t b)
+{
+    uint64_t prod = (uint64_t)b * (uint32_t)(*a)[0];
+    (*r)[0] = (uint32_t)(prod >> 32);
+}
 #elif defined(__arm__)
 static inline
 void MULH(mpz_t r, mpz_t a, uint32_t b)
@@ -115,6 +126,17 @@ static inline void SQR(mpz_limb a, mpz_t r, mpz_t d)
          :"0"(a[0])
          :"cc" );
     (*r)[0] = lo, (*d)[0] = hi;
+}
+#elif defined(__aarch64__)
+/* 🦋 Та же зона: квадрат лимба кормит модульное возведение в степень.
+ * Прежний mul/umulh писал 64 бита в 32-битный лимб. Низ и верх 32×32
+ * ложатся в (*r)[0] и (*d)[0]. Другие ветки не трогались.
+ */
+static inline void SQR(mpz_limb a, mpz_t r, mpz_t d)
+{
+    uint64_t prod = (uint64_t)(uint32_t)a[0] * (uint32_t)a[0];
+    (*r)[0] = (uint32_t)prod;
+    (*d)[0] = (uint32_t)(prod >> 32);
 }
 #elif defined(__arm__)
 static inline void SQR(mpz_limb a, mpz_t r, mpz_t d)

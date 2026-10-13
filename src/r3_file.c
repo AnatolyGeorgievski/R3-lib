@@ -113,3 +113,39 @@ int g_file_test (const char *filename, GFileTest test)
     }
     return false;
 }
+#include <stdio.h>
+#include <unistd.h>
+#include <string.h>
+#include <stdarg.h>
+#include <stdbool.h>
+
+/**
+ * @brief Поиск файла по произвольному списку директорий (Variadic Arguments).
+ * @note Соответствует BCP. Полностью Zero-Heap. Окончание списка директорий — NULL.
+ * 
+ * @param out_buf    Стековый буфер воркера для записи финального пути (размер >= 256).
+ * @param buf_size   Максимальный размер out_buf.
+ * @param filename   Имя искомого файла (например, "config.json").
+ * @param first_path Первая директория приоритета (например, ".").
+ * @param ...        Дополнительные директории, завершающиеся NULL (например, "config", "/etc", NULL).
+ * @return char*     Указатель на out_buf с валидным путем, либо NULL, если файл не найден.
+ */
+char* g_file_find(char *out_buf, size_t buf_size, const char *filename, ...) {
+    // Жесткая защита границ входных данных
+    if (__builtin_expect(!out_buf || buf_size == 0 || !filename, 0)) return NULL;
+    // Инициализируем вариативный контур для обхода оставшихся путей
+
+    va_list ap;
+    va_start(ap, filename);
+    const char *next_path;
+    // Линейный проход по регистрам/стеку va_list до явного маркера конца (NULL)
+    while ((next_path = va_arg(ap, const char *)) != NULL) {
+        int len = snprintf(out_buf, buf_size, "%s/%s", next_path, filename);
+        if (access(out_buf, F_OK) == 0) {
+            va_end(ap); // Закрываем контекст регистров перед выходом
+            return out_buf; // Файл найден!
+        }
+    }
+    va_end(ap);
+    return NULL;
+}

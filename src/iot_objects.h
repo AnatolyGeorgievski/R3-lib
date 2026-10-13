@@ -67,20 +67,39 @@ NETWORK_PORT = 56,
 ELEVATOR_GROUP = 57,
 ESCALATOR = 58,
 LIFT = 59,
-
-AUDIT_LOG =(61),
-AUDIT_REPORTER =(62),
+// Дополнение в enum _ObjectType
+STAGING_LOOP = 60,
+AUDIT_LOG = 61,
+AUDIT_REPORTER = 62,
+OCTETSTRING_VALUE_MULTIPLE = 63,
+CHARACTERSTRING_VALUE_MULTIPLE = 64,
+INTEGER_VALUE_MULTIPLE = 65,
+POSITIVE_INTEGER_VALUE_MULTIPLE = 66,
+BITSTRING_VALUE_MULTIPLE = 67,
+ENUMERATED_VALUE_MULTIPLE = 68,
+DATETIME_VALUE_MULTIPLE = 69,
+DATE_VALUE_MULTIPLE = 70,
+TIME_VALUE_MULTIPLE = 71,
+OBJECT_IDENTIFIER_VALUE_MULTIPLE = 72,
+// Инфраструктурные и энергетические объекты
+STAGE = 73,
+TIMER_MUTATION = 74,
+ENERGY_METER = 75,
+POWER_METER = 76,
+ELECTRICAL_PHASE = 77
+// BACnet (ISO 16484-5), OCF (Open Connectivity Foundation / ISO/IEC 30118) и спецификации CBOR (RFC 8949)
 
 };
 
-
+#define CLASS_NAMES CN(null),CN(bool),CN(uint),CN(sint),CN(sdnv),CN(real),CN(bstr),CN(tstr),\
+	CN(bits),CN(enum),CN(array(uint)),CN(array(sint)),CN(oid),CN(choice),CN(undef),CN(any)
 enum _IOT_TYPE { // в точности соответствует типам данных в протоколе BACnet и EV-1.0
 /*
 	_TYPE_NULL	        =0x0,
 	_TYPE_BOOLEAN       =0x1,
 	_TYPE_UNSIGNED      =0x2,
 	_TYPE_INTEGER       =0x3,
-	_TYPE_REAL	        =0x4,
+	_TYPE_REAL	        =0x4, -- _TYPE_SDNV
 	_TYPE_DOUBLE 		=0x5,
 	_TYPE_OCTETS    	=0x6,
 	_TYPE_STRING    	=0x7,
@@ -154,7 +173,8 @@ _TYPE_BSTR_CBOR		=0x26,//	.24 byte string
 _TYPE_BSTR_CBOR_SEQ	=0x36,// 	.63	byte string
 // форматы текстовых строк (декодирование)
 _TYPE_TSTR_UTF8		=0x07,//    -
-_TYPE_TSTR_RES1		=0x17,//	#6.31 (резерв)
+_TYPE_TSTR_UREF		=0x17,
+_TYPE_TSTR_RES1		=0x17,//	#6.31 (резерв) uri-reference
 _TYPE_TSTR_URI		=0x27,//	#6.32
 _TYPE_TSTR_BASE64U	=0x37,//	#6.33
 _TYPE_TSTR_BASE64 	=0x47,// 	#6.34
@@ -167,8 +187,20 @@ _TYPE_CBOR_TRUE	 	=0xF5,// 	#7.21
 _TYPE_CBOR_NULL	 	=0xF6,// 	#7.22
 _TYPE_CBOR_UNDEF 	=0xF7,//	#7.23
 
-_TYPE_BSTR_IPv4		=0x2E,//	#.52	byte string or array	IPv4, [prefixlen,IPv4], [IPv4,prefixpart]	[RFC9164]	
-_TYPE_BSTR_IPv6		=0x4E,//	#.54	byte string or array	IPv6, [prefixlen,IPv6], [IPv6,prefixpart]
+// _TYPE_BSTR_IPv4		=0x2E,//	#.52	byte string or array	IPv4, [prefixlen,IPv4], [IPv4,prefixpart]	[RFC9164]	
+// _TYPE_BSTR_IPv6		=0x4E,//	#.54	byte string or array	IPv6, [prefixlen,IPv6], [IPv6,prefixpart]
+// Дополнение в enum _IOT_TYPE для соответствия RFC 8949 / IANA Registry
+_TYPE_CBOR_TAG_DATETIME = 0xC0, // Тег 0: Строка даты/времени по ISO 8601
+_TYPE_CBOR_TAG_EPOCH    = 0xC1, // Тег 1: Интенсивный Epoch timestamp (uint/real)
+_TYPE_CBOR_TAG_BIGNUM_U = 0xC2, // Тег 2: Unsigned bignum
+_TYPE_CBOR_TAG_BIGNUM_S = 0xC3, // Тег 3: Negative bignum
+_TYPE_CBOR_TAG_DEC_FRAC = 0xC4, // Тег 4: Decimal fraction (для фиксированной точки)
+_TYPE_CBOR_TAG_BIGFLOAT = 0xC5, // Тег 5: Bigfloat (критично для весов ИИ со сверхшироким диапазоном)
+
+// Сетевые теги по RFC 9164 (взамен жестких масок)
+_TYPE_CBOR_TAG_MAC      = 0x30, // Глобальный тег 48 (для интерфейсов netlink)
+_TYPE_CBOR_TAG_IPv4     = 0x34, // Глобальный тег 52
+_TYPE_CBOR_TAG_IPv6     = 0x36, // Глобальный тег 54
 
 _TYPE_UNDEF			=0x7F,
 };
@@ -182,6 +214,9 @@ _TYPE_UNDEF			=0x7F,
 /*! (сокр. Object Identifyer) состоит из идентификтора типа ресурса и уникального номера, 
 	вместе образуют уникальный локальный идентификатор объекта */
 #define OID(rtype, ins) (((rtype)&0x3FF)|((ins)<<10))
+#undef UNDEF
+#define UNDEF 0x3FFu /* rtype не в NS: тип не назначен */
+#define OID_UNDEF OID(UNDEF, ~0u) /* канон создания: OID(rtype,~0), здесь rtype=UNDEF */
 //! (сокр. instance)
 #define INS(oid) 		 ((oid)>>10)
 //! (сокр. resource type)
@@ -189,9 +224,15 @@ _TYPE_UNDEF			=0x7F,
 
 
 
+typedef struct _Object 			Object_t; 
 typedef struct _Device 			Device_t; // класс - устройства
 typedef struct _Method 			Method_t; 
-typedef struct _Object 			Object_t; 
+// typedef struct _Applet 			Module_t; 
+// typedef struct _Applet			Applet_t; // mcp tool
+typedef struct _Tool 			Tool_t; 
+typedef struct _Prompt			Prompt_t;
+typedef struct _Resource		Resource_t;
+typedef struct _Template		Template_t;
 typedef struct _ObjectClass 	ObjectClass_t;
 typedef struct _ObjectProperty 	ObjectProperty_t;
 typedef struct _ObjectProcess 	ObjectProcess_t;// класс "процессы", pushable
@@ -204,7 +245,28 @@ struct _Method {
 	char* name;
 	Method_cb func;
 };
-
+struct _Resource {
+	const char* uri;
+	const char* mime_type;
+};
+struct _Template {
+	const char* uri_template;
+	const char* mime_type;
+};
+// struct _Applet {
+// 	const char* title;
+// 	const char* description; // usage
+// };
+struct _Tool {
+	const char* title;
+	const char* description; // usage
+	const char*  inputSchema;// json schema
+	const char* outputSchema;//
+};
+struct _Prompt {
+	const char * description;// jinja template
+	const GSList* arguments;
+};
 
 #define CL_POLICY_DISCOVERABLE	(1<<0)
 #define CL_POLICY_OBSERVABLE 	(1<<1)
@@ -256,6 +318,58 @@ struct _Object {// любой ресурс содержит данный наб�
 //	unsigned  Event_State :4;// {NORMAL, fault, offnormal, high-limit, low-limit, life-safety-alarm (5), ...
 //  
 };
+/* MCP+LD: Object + value, not a field of Object.
+ * analog REAL, binary BOOL, multi-state UINT, timer value+state, value RTs as needed. */
+typedef struct _AnalogInput            AnalogInput_t;
+typedef struct _AnalogOutput           AnalogOutput_t;
+typedef struct _AnalogValue            AnalogValue_t;
+typedef struct _BinaryInput            BinaryInput_t;
+typedef struct _BinaryOutput           BinaryOutput_t;
+typedef struct _BinaryValue            BinaryValue_t;
+typedef struct _MultiStateInput        MultiStateInput_t;
+typedef struct _MultiStateOutput       MultiStateOutput_t;
+typedef struct _MultiStateValue        MultiStateValue_t;
+typedef struct _Timer                  Timer_t;
+typedef struct _CharacterStringValue   CharacterStringValue_t;
+typedef struct _DateTimeValue          DateTimeValue_t;
+typedef struct _DateValue              DateValue_t;
+typedef struct _TimeValue              TimeValue_t;
+typedef struct _IntegerValue           IntegerValue_t;
+typedef struct _PositiveIntegerValue   PositiveIntegerValue_t;
+typedef struct _BitStringValue         BitStringValue_t;
+typedef struct _OctetStringValue       OctetStringValue_t;
+typedef struct _LargeAnalogValue       LargeAnalogValue_t;
+typedef struct _File                   File_t;
+typedef struct _Calendar               Calendar_t;
+typedef struct _Loop                   Loop_t;
+typedef struct _Program                Program_t;
+typedef struct _Schedule               Schedule_t;
+typedef struct _TrendLog               TrendLog_t;
+struct _AnalogInput            { Object_t instance; float    value; };
+struct _AnalogOutput           { Object_t instance; float    value; };
+struct _AnalogValue            { Object_t instance; float    value; };
+struct _BinaryInput            { Object_t instance; uint32_t value; };
+struct _BinaryOutput           { Object_t instance; uint32_t value; };
+struct _BinaryValue            { Object_t instance; uint32_t value; };
+struct _MultiStateInput        { Object_t instance; uint32_t value; };
+struct _MultiStateOutput       { Object_t instance; uint32_t value; };
+struct _MultiStateValue        { Object_t instance; uint32_t value; };
+struct _Timer                  { Object_t instance; uint32_t value; uint8_t state; };
+struct _CharacterStringValue   { Object_t instance; char    *value; };
+struct _DateTimeValue          { Object_t instance; uint32_t value; };
+struct _DateValue              { Object_t instance; uint32_t value; };
+struct _TimeValue              { Object_t instance; uint32_t value; };
+struct _IntegerValue           { Object_t instance;  int32_t value; };
+struct _PositiveIntegerValue   { Object_t instance; uint32_t value; };
+struct _BitStringValue         { Object_t instance; uint8_t *value; };
+struct _OctetStringValue       { Object_t instance; uint8_t *value; };
+struct _LargeAnalogValue       { Object_t instance; double   value; };
+struct _File                   { Object_t instance; };
+struct _Calendar               { Object_t instance; };
+struct _Loop                   { Object_t instance; };
+struct _Program                { Object_t instance; };
+struct _Schedule               { Object_t instance; };
+struct _TrendLog               { Object_t instance; };
 union  _Value {// определение для 64 битных платформ, включая aarch64
 // если платформа LP64 (64-bit environment), см. ILP32 (32-bit environment) vs LP64 (64-bit environment)
 
@@ -294,6 +408,7 @@ struct _ObjectProperty {
 	union _Value default_value;
 #endif
 };
+
 enum _LogLevel {// нумерация совпадает с syslog (\sa GLogLevelFlags)
 	_Emergency 	= 0,//       Emergency: system is unusable
 	_Alert		= 1,//       Alert: action must be taken immediately
@@ -319,6 +434,38 @@ struct _ObjectProcess {
 //	volatile uint32_t state; состояние процесса running
 	GSList*  config_list; 	//!< список параметров конфигурации	Json object
 };
+
+/**
+ * @brief Переносимая структура корневой директории /dev (Device)
+ * Все списки устройств теперь внутри иерархических коллекций.
+ * Для каждого устройства (peer) в сети создается структура Device
+ */
+struct _Device {
+	Object_t        instance;    //!< Базовые свойства OCF-ресурса (oid, name, cl)
+	ObjectProcess_t process;     //!< Сигнальный интерфейс основного управляющего треда
+
+	const char*     location;    //!< Метка физического размещения ("@work")
+	const char*     description; //!< Описание системы ("debug unit")
+	char*           config_file; //!< Имя загруженного конфигурационного файла json
+	
+	GTree*          device_tree; //!< Сбалансированное дерево GTree инстансов для поиска по OID
+	GTree*          classes;     //!< Глобальный репозиторий зарегистрированных мета-классов
+	GSList*         collections; //!< Папки и иерархические коллекции структурированного представления, 
+	// корни коллекции '/' -- self, '/dev' - список узлов в сети, 
+// Для совместимости MCP сохраняем динамические списки
+	GSList*	tools;
+	GSList*	resources;			//!< список ресурсов 			(resources/list)
+	GSList*	templates;			//!< список шаблонов ресурсов	(resources/templates)
+	GSList*	prompts;			//!< список prompts				(prompts/list)
+	GSList*	defs;				//!< определения из mcp.manifest
+// Надо спрятать списки в коллекции `hbrd`, `psu`, `pool`, `cnt`
+	GSList*	board_list;			//!< список Хешплат
+	GSList*	  psu_list;			//!< список БП
+	GSList*	 pool_list;			//!< список всех пулов 
+	GSList*	  cnt_list;			//!< список счетчиков-расходомеров
+	int 	 pool_id;			//!< выбранный пул 0-length
+};
+
 struct _ObjectSensor {
 	
 };
@@ -368,10 +515,26 @@ struct _ObjectTensor {
 enum _CoRE_link_attr { LINK_ATTR_NS, LINK_ATTR_COUNT };
 #undef  _ 
 #define ATTR(s) _LINK_ATTR_##s
-// идентификаторов типа ресурса
+/* Единственный перечень RT. Порядок = be32 первых 4 символов (уникальны).
+ * Развёртки: enum OBJECT_TYPE_* ; object_type_names[] ; rt_keys[] в config.c.
+ * Путь /dev/… — коллекции, не этот список. */
 #define OBJECT_TYPE_NS \
-	ID(adc),ID(brd),ID(cnt),ID(ctrl),ID(dac),ID(dev),ID(fan), ID(gpio), ID(hbrd),\
-	ID(i2c),ID(pool),ID(psu),ID(pwm),ID(res),ID(usb)
+	ID(adc), ID(aini), ID(anao), ID(anav), ID(bini), ID(bino), ID(binv), ID(bitv), ID(brd), ID(cald), ID(char), ID(cnt), ID(ctrl), \
+	ID(dac), ID(date), ID(dev), ID(dtim), ID(eeprom), ID(fan), ID(file), \
+	ID(gpio), ID(gpu), ID(hbrd), ID(i2c), ID(intg), ID(larg), ID(loop), ID(msin), ID(msou), ID(msva), ID(npu), \
+	ID(octv), ID(path), ID(pmpt), ID(pool), ID(posv), ID(prog), ID(psu), ID(pwm), ID(pwr), ID(res), ID(schd), \
+	ID(time), ID(timr), ID(tnsr), ID(tool), ID(tpl), ID(trnd), ID(tsns), ID(uri), ID(usb)
+	// ID(tnsr) /* oic.r.tensor — граф ObjectTensor весов ИИ */
+	// ID(tsns),/* oic.r.temperature — температурные плитки хеш-плат */
+	// ID(psu), /* oic.r.energy.consumption — мониторинг БП APW12 */
+	// ID(npu), /* oic.r.npu — вычислительный векторный ускоритель */
+	// ID(res), /* oic.r.res — object ресурс */
+	// ID(uri), /* mcp.resource — путь к ресурсу */
+	// ID(tpl), /* mcp.template — путь к ресурсу */
+	// ID(pmpt),/* mcp.prompt */
+
+
+
 #define ID(id) OBJECT_TYPE_##id 
 enum _object_types {
 	OBJECT_TYPE_NS, OBJECT_TYPE_COUNT
@@ -411,6 +574,8 @@ void 	  device_tree_replace(Device_t* dev, uint32_t oid, Object_t* obj);
 void      device_tree_remove (Device_t* dev, uint32_t oid);
 Object_t* device_tree_lookup (Device_t* dev, uint32_t oid);
 GSList*	  device_tree_find	 (Device_t* dev, uint32_t sdnv_mask);
+/** C-строка rt@ins / ${rt@ins} → OID. Не CoAP (_value_to_oid). Путь не здесь. config.c */
+uint32_t  object_oid_from_len(const char *s, int n);
 // методы работы с объектами \see object.c
 Object_t* object_new(uint16_t rtype);
 Object_t* object_create	(Object_t* object, uint16_t rtype, void* user_data, uint32_t *oid);
@@ -445,6 +610,6 @@ struct _AttrNode {// вместо JsonNode
     } value;
 };
 
-extern const uint8_t* object_type_names[OBJECT_TYPE_COUNT];	// \sa
+extern const uint8_t *object_type_names[OBJECT_TYPE_COUNT]; /* OBJECT_TYPE_NS */
 extern const uint8_t* query_keys[LINK_ATTR_COUNT];			// \sa uri_query.c
 #endif // IoT_OBJ_H

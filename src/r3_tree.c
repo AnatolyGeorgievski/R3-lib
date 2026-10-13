@@ -1,7 +1,12 @@
 /*! Дерево, предназначено для управления объектами. 
 Объекты имеют уникальные идентификаторы OID см. IOT/
 Добавление в дерево должно быть сбалансированным. Для этого применяется хитрый способ нумерации, 
-который при последовательном назначении идентификаторов дает балансировку. 
+который при последовательном назначении идентификаторов дает балансировку.
+
+Треды ходят по дереву параллельно. Атомарно можно менять только value в узле
+(tree_replace_data / g_tree_remove / g_tree_replace). Структуру (prev/next/root)
+атомарно менять нельзя без карантина фрагмента — этого механизма нет.
+Пока: remove = value:=NULL, нода живёт.
  */
 #include <stdint.h>
 #include <stdbool.h>
@@ -267,6 +272,7 @@ void  g_tree_replace(GTree *tree, void* key, void* value){
         tree->value_destroy(value);
 }
 int   g_tree_remove (GTree *tree, const void* key){
+    /* value:=NULL, нода живёт. Снять фрагмент — только в карантин (нет). */
     GTreeNode* value = tree_replace_data(tree->root, key, NULL, tree->key_compare);
     if (value) {
         if (tree->value_destroy) tree->value_destroy(value);
@@ -289,4 +295,30 @@ void* g_tree_node_key(GTreeNode *node){
 }
 void* g_tree_node_value(GTreeNode *node){
     return node->value;
+}
+// Внутренний рекурсивный обход узлов
+static bool tree_node_foreach(GTreeNode *node, GTraverseFunc func, void* user_data) {
+	if (!node) return false;
+	if (tree_node_foreach(node->prev, func, user_data)) return true;
+	if (func(node->key, node->value, user_data)) return true;
+	return tree_node_foreach(node->next, func, user_data);
+}
+
+void g_tree_foreach(GTree *tree, GTraverseFunc traverse_func, void* user_data) {
+	if (!tree || !traverse_func) return;
+	tree_node_foreach(tree->root, traverse_func, user_data);
+}
+
+static int tree_node_count(GTreeNode *node) {
+	if (!node) return 0;
+#if BALANCED
+	return node->prev_depth + node->next_depth + 1;
+#else
+	return tree_node_count(node->prev) + tree_node_count(node->next) + 1;
+#endif
+}
+
+int g_tree_nnodes(GTree *tree) {
+	if (!tree) return 0;
+	return tree_node_count(tree->root);
 }

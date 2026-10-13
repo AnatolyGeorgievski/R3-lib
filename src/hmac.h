@@ -43,17 +43,29 @@ struct _MDCtx {
 void digest_register(const MDigest* );
 const MDigest* digest_select(int id);
 void digest(const MDigest* md, uint8_t * tag, unsigned int tlen, const uint8_t * msg, unsigned int mlen);
-int  hash_file(const MDigest* md, FILE* fp, off_t size, uint8_t* hash);
+int  digest_verify(const MDigest* md, const uint8_t * tag, unsigned int tlen, const uint8_t * msg, unsigned int mlen);
+void ssha(const MDigest* md, uint8_t * tag, unsigned int tlen, const uint8_t * msg, unsigned int mlen,
+            const uint8_t * salt, unsigned int slen);
+typedef struct _UserPasswd UserPasswd_t;
+int  passwd_check(UserPasswd_t* passwd, const char* password);
+/* Список HTTP-пользователей из файла name:{SSHA256}… или NULL, если таких строк нет. */
+void *passwd_load(const char *path);
+/* 1 — пара есть в списке. users == NULL не вызывают. */
+int  passwd_list_check(void *users, const char *name, const char *password);
+/* Печать имён. Возвращает число строк. 0 — файла нет или нет {SSHA256}. */
+int  passwd_names(const char *path);
+uint8_t* base64_enc(uint8_t *dst, uint8_t *src, int length);
+uint8_t* base64_dec (uint8_t *dst, const uint8_t* src, int length);
+uint8_t* base64url_dec (uint8_t *dst, const uint8_t* src, int length);
+int      base64_validate (uint8_t *src, int len, uint8_t** tail);
+// int  hash_file(const MDigest* md, int fildes, off_t size, uint8_t* hash);
 // статическая регистрация хеш-функций
 #define MESSAGE_DIGEST(id) \
     static const MDigest id##_digest;\
     static void __attribute__((constructor)) id##_reg(){ digest_register(&id##_digest); }\
     static const MDigest id##_digest =
 
-void md5     (const uint8_t *data, size_t len, uint8_t *tag);
-void sha1    (const uint8_t *data, size_t len, uint8_t *tag);
 void sha256  (const uint8_t *data, size_t len, uint8_t *tag);
-void sha512  (const uint8_t *data, size_t len, uint8_t *tag);
 void sha3_224(const uint8_t *data, size_t len, uint8_t *tag);
 void sha3_256(const uint8_t *data, size_t len, uint8_t *tag);
 void sha3_384(const uint8_t *data, size_t len, uint8_t *tag);

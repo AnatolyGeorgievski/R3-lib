@@ -144,3 +144,4 @@ bool g_utf8_is_incomplete(const char *str, const char* end){
     }
     return len != _utf8_len(p[0]);
 }
+// long g_utf8_strlen (const char* p, ssize_t max) { }

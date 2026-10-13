@@ -80,12 +80,18 @@ unsigned g_str_hash (const void* v){
   uint32_t h = 5381;
   const signed char *p;
   for (p = v; *p != '\0'; p++)
-    h = (h << 5) + h + *p;
+    h = (h << 5) + h + *p;// h = h * 33 + (unsigned char)*name++;
   return h;
 }
 unsigned g_direct_hash(const void* v){
     return (uintptr_t)v;
 }
+// хотим перейти на строки определенной длины, длину хранить в начале строки
+#if 1
+static inline uint8_t _strlen(const uint8_t* pdu){ return pdu[-1]; }
+#else
+static inline unsigned _strlen(const uint8_t* pdu){ return __builtin_strlen(pdu); }
+#endif
 
 static QTable_t ht_quarks = {.unique_id=0, .bucket = {[0 ... Nbucket-1] = QUARK_UNDEF}};
 /*! \brief Увеличить максимальное число имен  */
@@ -126,41 +132,45 @@ const char* g_quark_to_string(GQuark y){
 	\param cname строка - текстовый идентификатор
 	\return индекс строки или QUARK_UNDEF
  */
-GQuark g_quark_try_string(const char* str){
+static GQuark g_quark_try_hash(uint32_t key, const char* str, size_t len){
     QTable_t* ht = &ht_quarks;
-
-	size_t   len = __builtin_strlen(str);
-	uint32_t key = fnv_hash(str, len);
 	uint32_t y = ht->bucket[key % Nbucket];
 	while (y!=QUARK_UNDEF) {
-		if (strcmp(g_quark_to_string(y), str)==0) 
+        const char* s = g_quark_to_string(y);
+		if (_strlen(s) == (uint8_t)len && __builtin_memcmp(g_quark_to_string(y), str, len)==0) 
 			return y;
 		y = ht->chain[y].next;
 	}
 	return QUARK_UNDEF;
+}
+GQuark g_quark_try_string_len(const char* str, size_t len){
+	uint32_t key = fnv_hash(str, len);
+    return g_quark_try_hash(key, str, len);
+}
+GQuark g_quark_try_string(const char* str){
+	size_t len = __builtin_strlen(str);
+    return g_quark_try_string_len(str, len);
 }
 
 /*! \brief Добавить строку в словарь
 	\param cname строка - текстовый идентификатор
 	\return индекс добавленной строки
  */
-static GQuark g_quark_insert(const char *cname) {
+static GQuark g_quark_insert_len(uint32_t key, const char *cname, size_t len) {
     QTable_t* ht = &ht_quarks;
-
-	size_t   len = __builtin_strlen(cname);
-	uint32_t key = fnv_hash(cname, len);
 	uint32_t y = atomic_fetch_add(&ht->unique_id,1);
     if (ht->n_chain <= y){// увеличить число кварков
         _quark_chain_resize(y);
         //printf("resize = %d\n", ht->n_chain);
     }
 
-    size_t offs = atomic_fetch_add(&ht->dynstr_offs, len+1);
-    if (ht->dynstr_size < offs+len+1){ // увеличить размер буфера имен
-        _quark_dynstr_resize(offs+len+1, offs);
+    size_t offs = atomic_fetch_add(&ht->dynstr_offs, len+2);
+    if (ht->dynstr_size < offs+len+2){ // увеличить размер буфера имен
+        _quark_dynstr_resize(offs+len+2, offs);
         //printf("dynstr = %d\n", ht->dynstr_size);
     }
 
+    ht->dynstr[offs++] = (char)len;
     __builtin_memcpy(ht->dynstr + offs, cname, len);
 	ht->dynstr[offs + len] = '\0';
     ht->chain[y].offs = offs;
@@ -172,7 +182,11 @@ static GQuark g_quark_insert(const char *cname) {
 	} while (!atomic_int_compare_and_exchange(ptr, ht->chain[y].next, y));
 	return y;
 }
-
+static inline GQuark g_quark_insert(const char *cname) {
+	size_t len = __builtin_strlen(cname);
+    uint32_t key = fnv_hash(cname, len);
+	return g_quark_insert_len(key, cname, len);
+}
 GQuark g_quark_from_static_string(const char* str){
     GQuark id = g_quark_try_string(str);
     if (id == QUARK_UNDEF)
@@ -180,11 +194,16 @@ GQuark g_quark_from_static_string(const char* str){
     return id;    
 }
 // Строки если не статические дописываются в специальный буфер строк
-GQuark g_quark_from_string(const char* str){
-    GQuark id = g_quark_try_string(str);
+GQuark g_quark_from_string_len(const char* str, size_t len){
+    uint32_t key = fnv_hash(str, len);
+    GQuark id = g_quark_try_hash(key, str, len);
     if (id == QUARK_UNDEF)
-        id = g_quark_insert(str);
+        id = g_quark_insert_len(key, str, len);
     return id;
+}
+GQuark g_quark_from_string(const char* str){
+    size_t len = __builtin_strlen(str);
+    return g_quark_from_string_len(str, len);
 }
 const char* g_intern_static_string(const char *string){
     GQuark id = g_quark_from_static_string (string);

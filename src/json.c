@@ -104,15 +104,20 @@ static char* json_string_value(char* s, char** tail)
     *tail = s;
     return value;
 }
-/*! \brief выполнить разбор строки в формате JSON 
-    \param[IN] s - начало позиции разбора на входе
-    \param[OUT] tail - остаток строки после разбора элемента JSON
-    \param[OUT] error - ошибка при разборе или NULL
-    \return указатель на разобранный элемент JSON
-
-    \note Строка должна начинаться с элемента JSON: `"`, `[`, `{`, `true`, `false`, `null`, число или `-`
+/**
+ * @brief Выполняет in-place разбор фрагмента JSON из сырого сетевого буфера без нуль-терминатора.
+ * 
+ * Оптимизирована под потоковый парсинг CoAP/UDP пакетов. Безопасно останавливается
+ * либо по маркеру окончания токена, либо по жесткой границе буфера, переданной в *tail.
+ *
+ * @param[in]     s      Текущая стартовая позиция разбора.
+ * @param[in,out] tail   На входе: *tail может содержать жесткий физический конец буфера (end).
+ *                       На выходе: записывается позиция остатка стрима после разбора элемента.
+ * @param[out]    error  Указатель на структуру ошибок GError (опционально).
+ * 
+ * @return JsonNode*     Указатель на созданную JSON-ноду, или NULL при сбое/достижении конца буфера.
  */
-JsonNode *json_value(char* s, char** tail, GError** error)
+JsonNode *json_value_(char* s, char** tail, GError** error) // убрать эту функцию
 {
 	char *start = s;//
 	char *s_end = (tail != NULL)? *tail: NULL;
@@ -226,6 +231,205 @@ do_exit:
     if(tail)*tail = s;
     return js;
 }
+
+
+static int _at_end(char *s, char *end)
+{
+	return s >= end;
+}
+
+static void _skip_ws(char **ps, char *end)
+{
+	char *s = *ps;
+	while (s < end && g_ascii_isspace(*s))
+		s++;
+	*ps = s;
+}
+
+static GQuark json_tag_id_end(char *s, char *end, char **tail)
+{
+	GQuark id = 0;
+	if (s < end && *s == '"') {
+		s++;
+		char *tag = s;
+		while (s < end && *s != '"')
+			s++;
+		if (s < end && *s == '"') {
+			char saved = *s;
+			*s = '\0';                 /* буфер должен быть writable (MAP_PRIVATE) */
+			id = g_quark_from_string(tag);
+			*s = saved;
+			s++;
+		}
+	}
+	if (tail) *tail = s;
+	return id;
+}
+
+static char *json_string_value_end(char *s, char *end, char **tail)
+{
+	char *value = s;
+	while (s < end && *s != '"') {
+		if (*s == '\\' && s + 1 < end)
+			s += 2;
+		else
+			s++;
+	}
+	if (s < end && *s == '"')
+		s++;
+	if (tail) *tail = s;
+	return value;
+}
+
+JsonNode *json_value_end(char *s, char *end, char **tail, GError **error)
+{
+	JsonNode *js = NULL;
+	if (!s || s >= end)
+		goto do_exit;
+
+	_skip_ws(&s, end);
+	if (s >= end)
+		goto do_exit;
+
+	switch (*s++) {
+	case '"': {
+		js = json_new(JSON_STRING);
+		char *str = json_string_value_end(s, end, &s);
+		js->value.s = (s > str) ? g_strndup(str, (size_t)(s - str - 1)) : NULL;
+		break;
+	}
+	case '[': {
+		js = json_new(JSON_ARRAY);
+		GSList *list = NULL;
+		_skip_ws(&s, end);
+		while (s < end && *s != ']') {
+			JsonNode *el = json_value_end(s, end, &s, error);
+			if (el)
+				list = g_slist_append(list, el);
+			_skip_ws(&s, end);
+			if (s < end && *s == ',') {
+				s++;
+				_skip_ws(&s, end);
+			} else
+				break;
+		}
+		if (s < end && *s == ']')
+			s++;
+		js->value.list = list;
+		break;
+	}
+	case '{': {
+		js = json_new(JSON_OBJECT);
+		GSList *list = NULL;
+		_skip_ws(&s, end);
+		while (s < end && *s != '}') {
+			GQuark tag_id = json_tag_id_end(s, end, &s);
+			_skip_ws(&s, end);
+			if (s >= end || *s != ':')
+				break;
+			s++;
+			JsonNode *el = json_value_end(s, end, &s, error);
+			if (el) {
+				el->tag_id = tag_id;
+				list = g_slist_append(list, el);
+			}
+			_skip_ws(&s, end);
+			if (s < end && *s == ',') {
+				s++;
+				_skip_ws(&s, end);
+			} else
+				break;
+		}
+		if (s < end && *s == '}')
+			s++;
+		js->value.list = list;
+		break;
+	}
+	case 't':
+		if (s + 3 <= end && memcmp(s, "rue", 3) == 0) {
+			js = json_new(JSON_BOOL);
+			js->value.b = TRUE;
+			s += 3;
+		}
+		break;
+	case 'f':
+		if (s + 4 <= end && memcmp(s, "alse", 4) == 0) {
+			js = json_new(JSON_BOOL);
+			js->value.b = FALSE;
+			s += 4;
+		}
+		break;
+	case 'n':
+		if (s + 3 <= end && memcmp(s, "ull", 3) == 0) {
+			js = json_new(JSON_NULL);
+			s += 3;
+		}
+		break;
+	case '-':
+	case '0' ... '9': {
+		s--;
+		char *ref = s;
+		if (s + 2 <= end && s[0] == '0' && s[1] == 'x') {
+			ref += 2;
+			js = json_new(JSON_INT);
+			/* ограниченный разбор hex без strtoll за end */
+			int64_t v = 0;
+			s = ref;
+			while (s < end && g_ascii_isxdigit(*s)) {
+				int d = g_ascii_xdigit_value(*s++);
+				v = (v << 4) + d;
+			}
+			js->value.i = v;
+			break;
+		}
+		if (*s == '-' && s + 1 < end)
+			s++;
+		while (s < end && g_ascii_isdigit(*s))
+			s++;
+		if (s < end && *s == '.') {
+			/* float: временно NUL только если writable, иначе ручной parse */
+			js = json_new(JSON_FLOAT);
+			char saved = (s < end) ? end[-1] : 0; /* см. ниже safer */
+			char *stop = s;
+			while (stop < end && (g_ascii_isdigit(*stop) || *stop == '.' ||
+			                      *stop == 'e' || *stop == 'E' ||
+			                      *stop == '+' || *stop == '-'))
+				stop++;
+			char c = *stop;
+			*stop = '\0';
+			js->value.f = strtod(ref, &s);
+			*stop = c;
+			if (s > stop) s = stop;
+		} else {
+			js = json_new(JSON_INT);
+			char *stop = s;
+			char c = (stop < end) ? *stop : 0;
+			if (stop < end) *stop = '\0';
+			js->value.i = strtoll(ref, &s, 10);
+			if (stop < end) *stop = c;
+		}
+		break;
+	}
+	default:
+		break;
+	}
+	_skip_ws(&s, end);
+do_exit:
+	if (tail) *tail = s;
+	return js;
+}
+
+JsonNode *json_value(char *s, char **tail, GError **error)
+{
+	if (!s)
+		return NULL;
+	/* старый вызов без длины — до \0 */
+	char *end = s;
+	while (*end)
+		end++;
+	return json_value_end(s, end, tail, error);
+}
+
 #define OFFS_INC 2
 /*! \brief Вывод массива JSON в текстовом читаемом виде с отступами и переносами строк
     \param list -- список элементов массива
@@ -339,31 +543,6 @@ JsonNode* json_object_get (JsonNode* js, GQuark attr_id)
     return NULL;
 }
 
-/*! \brief выборка элемента структуры данных по пути
-    \param id - список идентификаторов, заканчивается нулем
-
-    \todo к элементам массива можно обратиться по номеру элемента
-
-*/
-#if 0
-JsonNode* json_object_path(JsonNode* js, GQuark* id)
-{
-    while (*id!=0 && js) {
-        if (js->type==JSON_OBJECT) {
-            GSList* list = json_object_get_(js->value.list, *id++);
-            js = list!=NULL? list->data: NULL;
-        } else
-        if (js->type==JSON_ARRAY) {
-            GSList* list = g_slist_nth(js->value.list, *id++);
-            js = list!=NULL? list->data: NULL;
-        } else {
-            return NULL;
-        }
-    }
-    return js;
-}
-#endif // 0
-
 /*! \brief удалить элемент из списка полей объекта */
 static JsonNode* json_object_remove(JsonNode* parent, GQuark tag_id)
 {
@@ -417,7 +596,7 @@ static JsonNode* json_object_remove(JsonNode* parent, GQuark tag_id)
    }
 
  */
-
+#if 0
 /*!
     \param patch - всегда объект JSON_OBJECT
 При сращивании списков, если имена одинаковые, а это как определить?
@@ -622,7 +801,7 @@ int json_patch (JsonNode* js, JsonNode* patch)
 \nnn    Octal value (up to 3 digits)
 \xnn    Hexadecimal value
 */
-
+#endif
 #ifdef TEST_JSON_PATCH
 char t1[] = "{\"foo\": \"bar\"}" ;
 char p1[] = "{ \"op\": \"add\", \"path\": \"/baz\", \"value\": \"qux\" }";

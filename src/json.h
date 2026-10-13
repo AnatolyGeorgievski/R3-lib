@@ -166,8 +166,10 @@ void      json_free(JsonNode* js);
 void 	  json_free_antistatic(JsonNode* js);
 int 	  json_patch (JsonNode* js, JsonNode* patch);
 void 	  json_object_merge_patch(JsonNode* js, JsonNode* patch);
-JsonNode* json_value(char* s, char** tail, GError** error);
-
+/* end — первый байт за пределами буфера (s + len), может быть не '\0' */
+JsonNode *json_value_end(char *s, char *end, char **tail, GError **error);
+/* совместимость: C-строка */
+JsonNode *json_value(char *s, char **tail, GError **error);
 JsonNode* json_object_get(JsonNode* js, GQuark id);
 #if 1
 static inline GSList* json_detach_array(GSList** prev, GQuark id){
@@ -508,12 +510,25 @@ static inline int64_t json_array_get_sint(GSList* list, int idx, int32_t default
 	}
 	return default_value;
 }
+static inline bool json_array_get_bool(GSList* list, int idx, bool default_value){
+	if (idx !=0) list = g_slist_nth(list, idx);
+	if (list!=NULL){
+		JsonNode* node  = (JsonNode*)list->data;
+		if (node->type==JSON_BOOL)
+			return node->value.b;
+	}
+	return default_value;
+}
 static inline float json_array_get_float(GSList* list, int idx, float default_value){
 	if (idx !=0) list = g_slist_nth(list, idx);
 	if (list!=NULL){
 		JsonNode* node  = (JsonNode*)list->data;
 		if (node->type==JSON_FLOAT)
 			return node->value.f;
+		if (node->type==JSON_INT)
+			return node->value.i; 
+		if (node->type==JSON_UINT)
+			return node->value.u; 
 	}
 	return default_value;
 }
@@ -525,6 +540,8 @@ static inline double json_array_get_double(GSList* list, int idx, double default
 			return node->value.f;
 		if (node->type==JSON_INT)
 			return node->value.i; 
+		if (node->type==JSON_UINT)
+			return node->value.u; 
 	}
 	return default_value;
 }

@@ -1,7 +1,9 @@
 #include <stdint.h>
 #include <stddef.h>
-#ifdef __ARM_NEON
+#if (defined(__ARM_NEON) && defined(__ARM_FEATURE_CRYPTO)) || (defined(__PCLMUL__))
+#if (defined(__ARM_NEON) && defined(__ARM_FEATURE_CRYPTO))
 #include <arm_neon.h>
+    // текущий код с vmull_p64
 static inline
 poly64x2_t CL_MUL128(poly64x2_t a, poly64x2_t b, const int c)
 {
@@ -275,7 +277,16 @@ uint32_t update_cksum(uint32_t crc, const uint8_t * data, size_t length){
 uint16_t update_crc16(uint16_t crc, const uint8_t * data, size_t length){
     return CRC64_update_N(&CRC16_ctx, (uint64_t)crc<<48, data, length)>>48;
 }
-#if 0 // defined(__PCLMUL)
+uint32_t crc32_from_block(uint8_t *src, size_t len) {
+    uint32_t crc = ~0U;
+    crc = CRC64B_update_N(&CRC32B_ctx, crc, src, len);
+    //crc = CRC32B_update_N(crc, src, len);
+    return ~crc;
+}
+#elif defined(__ARM_FEATURE_CRC32)
+    // аппаратный CRC32
+#else
+// табличный CRC32 для ARMv7 A8/A9
 // используется простая компактная реализация CRC32B. Переделать на быструю.
 static const uint32_t CRC32B_Lookup4[16]={
 0x00000000, 0x1DB71064, 0x3B6E20C8, 0x26D930AC,
@@ -292,7 +303,6 @@ uint32_t update_crc32b(uint32_t crc, const uint8_t *buffer, size_t size)
 	} while (--size);
 	return (crc);
 }
-
 #endif
 #if defined(TEST_CRC32)
 #define CRC32B_INIT 0xFFFFFFFF

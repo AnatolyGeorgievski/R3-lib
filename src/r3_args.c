@@ -20,6 +20,7 @@ Application Options: — Основные опции приложения
 #include <string.h>
 #include <libgen.h>// определение dirname и basename
 #include "r3_args.h"
+#include "r3_runtime.h"
 struct _GOptionGroup {
     struct _GOptionGroup* next;
     const char* name;               // создает запись `--help-{name}\t {description}`
@@ -134,10 +135,11 @@ int     g_option_context_parse (GOptionContext *context, int *argc, char***argv,
             const GOptionEntry* entry = context->entries;
             while (entry->long_name != NULL)
             {
-                int len = strlen(entry->long_name);
+                int len = _strlen(entry->long_name);
                 int short_name =  arg[1] == entry->short_name && arg[2] == '\0';
 
-                if (short_name || (arg[1] == '-' && strncmp(entry->long_name, arg+2, len)==0))
+                if (short_name || (arg[1] == '-' && strncmp(entry->long_name, arg+2, len)==0
+                    && (arg[2+len]=='\0' || arg[2+len]=='=')))
                 {
                     switch(entry->arg){
                     case G_OPTION_ARG_NONE:
@@ -335,6 +337,7 @@ const GOptionEntry *g_option_get_entry(const GOptionEntry *entries, const char* 
     }
     return NULL;
 }
+#if 0
 void    g_option_group_copy_entries(GOptionGroup *group, const GOptionEntry *entries, const char* names[]){
     const char** n = names;
     while (*n) n++;
@@ -391,7 +394,6 @@ static int json_escape(char *buf, const char *src, size_t len)
     buf[offs] = '\0';
     return offs;
 }
-#if 1
 static int mcp_tool_info(char* buf, const GOptionEntry* entry, const char** required)
 {
     int offs = 0;
@@ -445,7 +447,7 @@ static int mcp_tool_info(char* buf, const GOptionEntry* entry, const char** requ
                 offs += sprintf(buf + offs, ",\"enum\":[");
                 do {
                     buf[offs++] = '"';
-                    strncpy(buf+offs, s, e-s);
+                    __builtin_memcpy(buf+offs, s, e-s);
                     offs+= e-s;
                     buf[offs++] = '"';
                     buf[offs++] = ',';

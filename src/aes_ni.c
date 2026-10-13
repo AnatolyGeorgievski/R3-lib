@@ -44,7 +44,7 @@ void AES_set_iv(AES_Ctx * ctx, const uint8_t* iv, int iv_len);
 
 #include <x86intrin.h>
 typedef uint8_t  uint8x16_t __attribute__((__vector_size__(16)));
-typedef int64_t  int64x2_t __attribute__((__vector_size__(16)));
+typedef long long  int64x2_t __attribute__((__vector_size__(16)));
 
 typedef struct _AES_Ctx AES_Ctx;
 struct _AES_Ctx {

@@ -34,6 +34,45 @@ static inline void* atomic_list_pop(volatile void** top)
 	return ref;
 }
 
+#define PAGE_SIZE 0x1000 
+
+#ifdef __WIN32
+#include <malloc.h>
+#else
+#include "r3_syscall.h"
+#include <sys/mman.h>
+
+/*!
+ \brief Выделяет выровненную страницу памяти через прямой системный вызов ядра Linux.
+ \note Функция аппаратно переносима между x86_64 и ARMv7 (AArch32) за счет 
+       автоматического переключения на системный вызов mmap2 для 32-битных платформ.
+ */
+void* _aligned_malloc(size_t aligned_size, size_t alignment) {
+    long res;
+
+#if defined(__arm__) || defined(__ILP32__) || defined(__i386__)
+    /* Архитектура ARMv7 / 32-бит:
+     * Используем SYS_mmap2, где последний аргумент — это смещение в страницах (4096 байт).
+     * Так как мы выделяем анонимную память (MAP_ANONYMOUS), смещение равно 0 страниц.
+     * Это избавляет от передачи 64-битных чисел через 32-битные регистры. */
+    res = _syscall(SYS_mmap2, (uintptr_t)NULL, aligned_size, 
+                   (long)(PROT_READ | PROT_WRITE), 
+                   (long)(MAP_PRIVATE | MAP_ANONYMOUS), -1, 0);
+#else
+    /* Архитектура x86_64 / 64-бит:
+     * Используем классический 64-битный mmap, где offset передается в байтах. */
+    res = _syscall(SYS_mmap, (uintptr_t)NULL, aligned_size, 
+                   (long)(PROT_READ | PROT_WRITE), 
+                   (long)(MAP_PRIVATE | MAP_ANONYMOUS), -1, 0);
+#endif
+
+    /* В Linux системные вызовы возвращают ошибки как отрицательные значения в диапазоне [-4095, -1] */
+    if ((uintptr_t)res >= (uintptr_t)-4095)
+        return NULL;
+
+    return (void *)res;
+}
+#endif
 /*! 
 	8: 32 - 7/4 = 
 	16:32 - 15/4 = 
@@ -48,8 +87,7 @@ static inline int bitn_mask_idx(size_t size)
 static inline uint32_t bitn_first_zero(uint32_t word) {
     return __builtin_ctz(~word);
 }
-
-#define SLICE_POOL_NUM 7 // размеры 2 и 4 слова.
+#define SLICE_POOL_NUM 12 // размеры 2 и 4 слова.
 // минимальное выравнивание на должно быть на sizeof(void*)
 #define SLICE_BLOCK_ALIGN 8
 #define SLICE_SIZE(idx)         (  1<<(idx+2))
@@ -108,14 +146,14 @@ void* g_slice_alloc(size_t size)
 #endif
             return data;
 		}
-		// взять в системе блок и нарезать его, заталкать в стек пустых
+		// взять в системе блок и нарезать его, затолкать в стек пустых
 		// можно запретить выделять слайсы
-		int qty = 32>>pool_idx;
-		void* mem_block = malloc(32*4);// 128b
+		int qty = (PAGE_SIZE/4)>>pool_idx;
+		void* mem_block = _aligned_malloc(PAGE_SIZE, PAGE_SIZE);// 0x1000
 #ifdef __WIN32
 		if (1) {
 			static uint32_t total_size=0;
-            total_size +=32*4;
+            total_size +=PAGE_SIZE;
 		 	if (0) printf("SLICE: Get mem block %d (%dB)\n", pool_idx, total_size);
 		}
 
@@ -125,8 +163,4 @@ void* g_slice_alloc(size_t size)
 	} while(1);
 	return NULL;
 }
-void* g_slice_alloc0(size_t size){
-	void* data = g_slice_alloc(size);
-	__builtin_bzero(data, size);
-	return data;
-}
+

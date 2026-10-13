@@ -4,6 +4,8 @@ $ llvm-mca --march=aarch64 --mcpu=neoverse-v2 -timeline sha_arm.s | less
 */
 
 #include <stdint.h>
+#include <stddef.h>
+#include "hmac.h"
 
 #if defined(__ARM_NEON) && defined(__ARM_FEATURE_CRYPTO)
 # include <arm_neon.h>

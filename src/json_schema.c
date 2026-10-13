@@ -243,6 +243,7 @@ struct _JsonSchemaBin { // \sa struct _ObjectProperty
     uint16_t offset;    //!< смещение в структуре данных
     uint8_t  type    :7;//!< базовые типы: _TYPE_NULL, _TYPE_BOOL, _TYPE_UINT, _TYPE_SINT, и CHOICE, ARRAY(STRU), ARRAY(TSTR)
     uint8_t  optional:1;//!< !required
+    uint8_t  required:1;//!< !optional
     uint8_t  last    :1;//!< последняя запись в списке схем
     uint8_t  flags;     //!< флаги {oneOf, anyOf, allOf, not}; const, default, enum, pattern, format ...
     uint16_t size;      //!< размер элемента данных
@@ -304,7 +305,32 @@ static int pattern(char* re, const char* str){
 #define IS_ANY_TYPE(schema) ((schema)->type == _TYPE_UNDEF)
 #define IS_CHOICE(schema) (((schema)->type&0xF) == _TYPE_CHOICE)
 #define IS_STRUCT(schema) (((schema)->type) == _TYPE_STRUCT)
+// это самое чудное что может быть: надо создать бинарный поток из описания в формате Json Schema
 
+const char* _types[] = {
+    "array", 
+    "boolean", 
+    "integer", 
+    "number", 
+    "object", 
+    "string" };
+
+JsonSchemaBin* json_schema_bin_new(GSList* inputSchema,  GError** error){
+    GSList* properties = json_get_array(inputSchema, ID(properties));
+    int len = g_slist_length(properties);
+    // на каждое свойство выделяется 32 байта
+    JsonSchemaBin* schema = g_malloc0(len*sizeof(JsonSchemaBin));
+    GSList*list = properties;
+    for (int i=0;i<len; i++) {// разбор свойств
+        JsonNode *prop = list->data;
+        schema[i].offset;
+        // schema[i].type = _get_type(prop->value.list);
+        schema[i].size ;
+        list = list->next;
+    }
+    GSList* required  = json_get_array(inputSchema, ID(required));
+    return NULL;
+}
 int json_schema_bin_validate(const JsonSchemaBin* schema, JsonNode *node, GError** error){
     int res;
     uint32_t f;

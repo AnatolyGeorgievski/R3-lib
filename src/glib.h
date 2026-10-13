@@ -6,9 +6,15 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <sys/types.h>
-#include "r3_args.h"
+#include "r3_args.h"// GOptions
 
+// Макрос для автоматического сообщения компилятору размеров и правил очистки
+#define G_ATTR_MALLOC(dealloc)  __attribute__((malloc, malloc(dealloc), alloc_size(1), returns_nonnull))
+#define G_ATTR_CALLOC(dealloc)  __attribute__((malloc, malloc(dealloc), alloc_size(1, 2), returns_nonnull))
+#define G_ATTR_REALLOC(dealloc) __attribute__((malloc, malloc(dealloc), alloc_size(2), returns_nonnull))
 
+#define GINT_TO_POINTER(i)  ((void*) (intptr_t)(i))
+#define GPOINTER_TO_INT(p)  ((intptr_t)(p))
 
 #ifndef	FALSE
 #define	FALSE	(0)
@@ -17,9 +23,22 @@
 #ifndef	TRUE
 #define	TRUE	(!FALSE)
 #endif
-
-// gstrfuncs.h
+// \see gstrfuncs.h
 /* Functions like the ones in <ctype.h> that are not affected by locale. */
+/**
+ * Контракт Ring-3 мы исключаем избыточные проверки "на дурака" в теле функции, переносим эти проверки на уровень компилятора
+ * 1. __attribute__((format(printf, idx, first))) — заставляет компилятор на этапе сборки сверять типы аргументов 
+ * с маской строки форматирования. Спасает от порчи стека.
+ * 2. __attribute__((nonnull(...))) — гарантирует, что ИИ не передаст NULL в функции обработки строк.
+ * 3. __attribute__((pure)) — указывает, что функция зависит только от аргументов и глобальной памяти (Read-Only) и 
+ * не производит побочных эффектов. Позволяет компилятору выполнять CSE (Common Subexpression Elimination).
+ * 4. __attribute__((leaf)) — сообщает, что функция не вызывает функции из других модулей и не возвращается в текущий модуль по коллбэкам. 
+ * Позволяет компилятору удерживать переменные в регистрах CPU без сброса в память.
+/
+/* 
+ * Синхронизируем перечисление GLib GAsciiType, под  glibc держим отдельную таблицу совместимую с musl.
+ * Большая таблица glib полностью уничтожается.
+ */
 typedef enum {
   G_ASCII_ALNUM  = 1 << 0,
   G_ASCII_ALPHA  = 1 << 1,
@@ -33,7 +52,7 @@ typedef enum {
   G_ASCII_UPPER  = 1 << 9,
   G_ASCII_XDIGIT = 1 << 10
 } GAsciiType;
-
+// таблица определена в G
 extern const uint16_t * const g_ascii_table;
 
 #define g_ascii_isalnum(c) \
@@ -69,8 +88,25 @@ extern const uint16_t * const g_ascii_table;
 #define g_ascii_isxdigit(c) \
   ((g_ascii_table[(uint8_t) (c)] & G_ASCII_XDIGIT)!= 0)
 
-int64_t g_ascii_strtoll(const char* s, char** tail, unsigned base);
-double  g_ascii_strtod (const char* s, char** tail);
+static inline double g_ascii_strtod (const char* s, char** tail) {
+    return strtod(s, tail);
+}
+static inline int64_t g_ascii_strtoll (const char* s, char** tail, unsigned base){
+    return strtoll(s, tail, base);
+}
+static inline uint64_t g_ascii_strtoull (const char* s, char** tail, unsigned base){
+    return strtoull(s, tail, base);
+}
+static inline int g_ascii_xdigit_value (char c)
+{
+  if (g_ascii_isxdigit (c)) {
+      if (c >= '0' && c <= '9') return c - '0';
+      if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+      return c - 'A' + 10;
+  }
+  return -1;
+}
+
 char*   g_strescape    (const char* source, const char* exceptions);
 char*   g_strcompress  (const char* s);
 char*   g_strchomp(char *string);
@@ -87,18 +123,17 @@ bool    g_str_has_prefix(const char* str, const char* prefix);
 bool    g_str_has_suffix(const char* str, const char* suffix);
 bool    g_str_is_ascii(const char* str);
 bool    g_str_equal(const void* v1, const void* v2);
-unsigned g_str_hash (const void* v);
+unsigned g_str_hash(const void* v);
 unsigned g_direct_hash(const void* v); // преобразование через uintptr_t
 
 #define G_ASCII_DTOSTR_BUF_SIZE (29 + 10)
 #define	G_STR_DELIMITERS "_-|> <."
 typedef char** GStrv;
-
+// \see net_template.c 
 char*   g_uri_parse_scheme (const char *uri);
 char*   g_uri_escape_string(const char *unescaped, const char *reserved_chars_allowed, bool allow_utf8);
 
-typedef enum
-{
+typedef enum _g_log_level {
   /* log flags */
   G_LOG_FLAG_RECURSION          = 1 << 0,
   G_LOG_FLAG_FATAL              = 1 << 1,
@@ -153,24 +188,30 @@ struct _GNode {
   GNode	  *parent;
   GNode	  *children;
 };
-struct _GString {
-  char  *str;
-  size_t len;
-  size_t allocated_len;
-};
-GQuark g_quark_try_string    (const char *string);
+GQuark g_quark_try_string_len(const char* string, size_t len);
+GQuark g_quark_try_string    (const char* string);
+GQuark g_quark_from_string   (const char* string);
 GQuark g_quark_from_static_string (const char *string);
-GQuark g_quark_from_string   (const char *string);
 const char* g_quark_to_string(GQuark quark);
+const char* g_intern_try_string   (const char *string, size_t len);
 const char* g_intern_string       (const char *string);
 const char* g_intern_static_string(const char *string);
+
+__attribute__((malloc, alloc_size(1), warn_unused_result))
 void* g_slice_alloc (size_t size);
-void* g_slice_alloc0(size_t size);
+__attribute__((malloc, alloc_size(1), warn_unused_result))
+static inline void* g_slice_alloc0(size_t size){
+	void* data = g_slice_alloc(size);
+	__builtin_bzero(data, size);
+	return data;
+}
+
 void  g_slice_free1 (size_t size, void* data);
 #define g_slice_new(type)  ((type*)g_slice_alloc(sizeof(type)))
 #define g_slice_new0(type) ((type*)g_slice_alloc0(sizeof(type)))
 #define g_slice_free(type, mem)    g_slice_free1(sizeof (type), (mem))
 
+GSList*  g_slist_copy    (GSList* list);
 GSList*  g_slist_append  (GSList* list, void* data);
 void     g_slist_free    (GSList* list);
 unsigned g_slist_length  (GSList* list);
@@ -178,6 +219,7 @@ GSList*  g_slist_nth     (GSList* list, unsigned n);
 void*    g_slist_nth_data(GSList* list, unsigned n);
 GSList*  g_slist_prepend (GSList* list, void* data);
 GSList*  g_slist_prepend_atomic   (GSList** head, void* data);
+void*    g_slist_pop_atomic(GSList** head);
 GSList*  g_slist_reverse (GSList* list);
 GSList*  g_slist_remove  (GSList* list, const void* data);
 static inline 
@@ -186,9 +228,24 @@ GSList*  g_slist_insert       (GSList * list, void* data, int position);
 GSList*  g_slist_insert_before(GSList * list, GSList* sibling, void* data);
 GSList*  g_slist_insert_after (GSList * list, GSList* sibling, void* data);
 GSList*  g_slist_insert_sorted(GSList * list, void* data, GCompareFunc func);
+typedef void* (* GCopyFunc) (const void* src, void* user_data);
+/* --- Официальные GLib-совместимые интерфейсы внешнего связывания (Antistatic) --- */
+GSList* g_slist_copy_deep(GSList* list, GCopyFunc func, void* user_data);
+void    g_slist_free_full(GSList *list, GDestroyNotify free_func);
+GSList* g_slist_delete_link(GSList* list, GSList* link_);
+GSList* g_slist_remove_link(GSList* list, GSList* link_);
+GSList* g_slist_delete_link(GSList* list, GSList* link_);
+/* --- Уникальное Lock-Free расширение ядра Ring-3 монолита --- */
+GSList* g_slist_remove_link_atomic(GSList** head_ptr, GSList* link_);
 
+struct _GString {
+  char  *str;
+  size_t len;
+  size_t allocated_len;
+};
 GString* g_string_new(const char* init);
 char*    g_string_free(GString* str, int free_segment);
+//GString  g_string_sized_init(const* buff, size_t size) { return (GString){.str = buff, .allocated_len=size}; }
 GString* g_string_sized_new(size_t size);
 GString* g_string_truncate(GString* str, size_t size);
 void     g_string_printf  (GString* str, const char* format, ...);
@@ -234,6 +291,10 @@ GTreeNode*  g_tree_node_next (GTreeNode* node);
 GTreeNode*  g_tree_node_previous(GTreeNode* node);
 void*       g_tree_node_key  (GTreeNode* node);
 void*       g_tree_node_value(GTreeNode* node);
+typedef bool (*GTraverseFunc)(void* key, void* value, void* user_data);
+void     g_tree_foreach(GTree *tree, GTraverseFunc traverse_func, void* user_data);
+int      g_tree_nnodes (GTree *tree);
+
 
 typedef enum {
   G_FILE_TEST_IS_REGULAR    = 1 << 0,
@@ -243,9 +304,10 @@ typedef enum {
   G_FILE_TEST_EXISTS        = 1 << 4
 } GFileTest;
 
-int g_file_get_contents (const char *filename, char **contents, size_t *length, GError **error);
-int g_file_test (const char *filename, GFileTest test);
-int g_file_set_contents (const char *filename, const char *contents, ssize_t length, GError **error);
+int   g_file_test (const char *filename, GFileTest test);
+char* g_file_find(char *out_buf, size_t buf_size, const char *filename, ...);
+int   g_file_get_contents (const char *filename, char **contents, size_t *length, GError **error);
+int   g_file_set_contents (const char *filename, const char *contents, ssize_t length, GError **error);
 char* g_build_filename (const char *first, ...);
 char* g_strdup_printf  (const char *format, ...);
 char* g_strdup_vprintf (const char *format,  va_list args);
@@ -306,14 +368,17 @@ bool     g_utf8_validate_len(const char* str,  size_t max_len, const char** end)
 char*    g_utf8_find_next_char(const char* p, const char* end);
 char*    g_utf8_find_prev_char(const char* str, const char* p);
 
+#define G_MALLOC
 #define G_MADV_SEQUENTIAL 1
 void* g_malloc0(size_t size);
-#if 0
-void* g_malloc_adv(size_t size, int advise);
-void* g_malloc (size_t size);
-void* g_realloc(void*, size_t);
-void* g_calloc(size_t nelem, size_t elsize);
+#if defined(G_MALLOC)
+/* Сначала объявляем функцию деаллокации, чтобы компилятор 
+   мог подставить её имя в атрибуты макросов ниже */
 void  g_free(void*);
+void* g_malloc_adv(size_t size, int advise) G_ATTR_MALLOC(g_free);
+void* g_malloc (size_t size) G_ATTR_MALLOC(g_free);
+void* g_realloc(void*, size_t) G_ATTR_REALLOC(g_free);
+void* g_calloc(size_t nelem, size_t elsize) G_ATTR_CALLOC(g_free);
 #else
 static inline void *g_malloc_adv(size_t size, int advise){
     return malloc(size);
@@ -335,4 +400,36 @@ static inline void g_strfreev(char** v){ g_free((void*)v); }
 #define g_new(type,n)  ((type*)g_malloc (sizeof(type)*(n)))
 #define g_new0(type,n) ((type*)g_malloc0(sizeof(type)*(n)))
 
+#if defined(__linux__) && __SIZEOF_POINTER__ == 4 && !defined(__MUSL__) && !defined(__musl__)
+    typedef struct stat64 GStatBuf;
+#else
+    typedef struct stat GStatBuf;
+#endif
+typedef struct _GMappedFile GMappedFile;
+GMappedFile *g_mapped_file_new(const char *filename, bool writable, GError **error) ;
+GMappedFile *g_mapped_file_ref(GMappedFile *file);
+void         g_mapped_file_unref(GMappedFile *file);
+char        *g_mapped_file_get_contents(GMappedFile *file);
+size_t       g_mapped_file_get_length(GMappedFile *file);
+int          g_mapped_file_make_cstring(GMappedFile *file);
+GMappedFile *g_mapped_file_new_from_fd(int fd, bool writable, GError **error);
+
+/*! дикие инсайды */
+static GString *_string_append_len(GString *s, const char *src, size_t len) {
+	size_t room = (s->allocated_len > s->len) ? (s->allocated_len - s->len) : 0;
+	size_t n = (len > room) ? room : len;
+	if (n > 0 && src)
+		__builtin_memcpy(s->str + s->len, src, n);
+	s->len += len; /* virtual length (may exceed buffer) */
+	return s;
+}
+static GString *_string_append(GString *s, const char *src) {
+	return _string_append_len(s, src, __builtin_strlen(src));
+}
+static inline GString *_string_append_c(GString *s, int ch) {
+	if (s->allocated_len > s->len)
+		s->str[s->len] = (char)ch;
+	s->len++;
+	return s;
+}
 #endif
