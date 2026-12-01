@@ -4,9 +4,20 @@
 #include <unistd.h>
 #include <glib.h>
 #include "iot_objects.h"
-#include "bitmain.h"
 #include "gpio_v2.h"
 #include "json.h"
+
+typedef struct _CNT CNT_t;
+struct _CNT {
+	Object_t instance;
+	int req_fd;
+	uint64_t timestamp_ns;
+	uint32_t line_seqno;
+	float value_avg;
+	float factor;
+	float offset;
+	uint32_t units;
+};
 // алгоритм усреднения температуры, w - параметр выбирается много меньше 1 например 0,1
 static inline float average(float Ta, float T, float w ){
 	return (1.0f-w)*Ta+w*T;

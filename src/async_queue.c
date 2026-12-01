@@ -8,7 +8,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
-#include "bitmain.h"
+#define ASYNC_ATOMICS 1
+typedef struct _osAsyncQueue osAsyncQueue_t;
+typedef struct _List List_t;
 
 struct _List {
     List_t* next;
