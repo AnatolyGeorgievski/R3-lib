@@ -97,6 +97,12 @@ static inline int64_t g_ascii_strtoll (const char* s, char** tail, unsigned base
 static inline uint64_t g_ascii_strtoull (const char* s, char** tail, unsigned base){
     return strtoull(s, tail, base);
 }
+static inline int g_ascii_tolower(int c)
+{
+	if (c >= 'A' && c <= 'Z')
+		return c + ('a' - 'A');
+	return c;
+}
 static inline int g_ascii_xdigit_value (char c)
 {
   if (g_ascii_isxdigit (c)) {
@@ -156,6 +162,7 @@ typedef struct _GData   GData;
 typedef struct _GTree   GTree;
 typedef struct _GList   GList;
 typedef struct _GSList  GSList;
+#define __G_SLIST_H__
 typedef struct _GSlice  GSlice;
 typedef struct _GError  GError;
 typedef struct _GString GString;
@@ -265,6 +272,8 @@ void	   g_node_unlink	      (GNode *node);
 GNode*   g_node_copy          (GNode *node);
 GNode*	 g_node_insert		    (GNode *parent, int position, GNode *node);
 GNode*	 g_node_insert_before	(GNode *parent, GNode		  *sibling, GNode		  *node);
+/* sibling == NULL — последний ребёнок. node — корень. */
+#define g_node_append(parent, node)	g_node_insert_before((parent), NULL, (node))
 GNode*   g_node_insert_after  (GNode *parent, GNode     *sibling, GNode     *node); 
 GNode*	 g_node_prepend		    (GNode *parent, GNode		  *node);
 GNode*	 g_node_get_root	    (GNode *node);

@@ -267,7 +267,7 @@ static inline uint32_t json_array_length(JsonNode* js)
 static inline void json_array_free(GSList* array){
 	GSList* list = array;
 	while (list) {
-		JsonNode* node = list->data;
+		JsonNode* node = (JsonNode*)list->data;
 		json_free(node);
 		list = list->next;
 	}

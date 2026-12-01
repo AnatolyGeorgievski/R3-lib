@@ -58,7 +58,7 @@ LIB_SRC += \
 	src/r3_core_strftime.c src/r3_core_strtod.c src/r3_core_gmtime.c src/r3_core_time.c \
 	src/r3_core_vsnprintf.c \
 	src/async_queue.c src/json_schema.c \
-	src/r3_slice.c src/r3_malloc.c src/r3_slist.c src/r3_slist_insert.c src/r3_tree.c src/r3_string.c src/r3_quark.c \
+	src/r3_slice.c src/r3_malloc.c src/r3_slist.c src/r3_slist_insert.c src/r3_gnode.c src/r3_tree.c src/r3_string.c src/r3_quark.c \
 	src/r3_error.c src/r3_thread_pool.c src/r3_args.c src/r3_log.c \
 	src/r3_eventfd.c src/r3_mapped.c src/r3_file.c \
 	src/r3_getopt.c src/r3_utf8.c src/r3_swar.c \
