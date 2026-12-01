@@ -13,6 +13,14 @@
 #include <unistd.h>
 #include <errno.h>
 
+/* Контракт. Каждая функция POSIX в этом файле требует сверки до правки.
+ * Имя SYS_ есть в таблице цели (x86_64, aarch64, riscv64).
+ * Число совпало с ядром. Порядок аргументов тот же, что у musl syscall()
+ * и у SYSCALL_DEFINE. Номера у архитектур разные, формат вызова один.
+ * Таблицы сюда не копируются. Метод и пример — docs/канон.md.
+ */
+
+
 #if defined(__linux__) && __SIZEOF_POINTER__ == 4
     typedef struct stat GStatBuf;
 #else
@@ -308,11 +316,24 @@ int rmdir(const char *pathname) {
     return unlinkat(AT_FDCWD, pathname, AT_REMOVEDIR);
 }
 int renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath) {
+#ifdef SYS_renameat
     long res = _syscall(SYS_renameat, olddirfd, (uintptr_t)oldpath, newdirfd, (uintptr_t)newpath);
+#else
+    /* riscv64: номер 38 в общей таблице есть, входа sys_renameat нет. */
+    long res = _syscall(SYS_renameat2, olddirfd, (uintptr_t)oldpath, newdirfd, (uintptr_t)newpath, 0);
+#endif
+    return _posix_return(res);
+}
+int renameat2(int olddirfd, const char *oldpath, int newdirfd, const char *newpath, unsigned int flags) {
+    long res = _syscall(SYS_renameat2, olddirfd, (uintptr_t)oldpath, newdirfd, (uintptr_t)newpath, flags);
     return _posix_return(res);
 }
 int rename(const char *oldpath, const char *newpath) {
     return renameat(AT_FDCWD, oldpath, AT_FDCWD, newpath);
+}
+int linkat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath, int flags) {
+    long res = _syscall(SYS_linkat, olddirfd, (uintptr_t)oldpath, newdirfd, (uintptr_t)newpath, flags);
+    return _posix_return(res);
 }
 int faccessat(int dirfd, const char *pathname, int mode, int flags) {
     long res = _syscall(SYS_faccessat, dirfd, (uintptr_t)pathname, mode, flags);
