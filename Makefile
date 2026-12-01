@@ -1,4 +1,8 @@
-# libr3 — встраиваемая библиотека. Карантин (r3_stream, r3_core_strncpy) не входит.
+# libr3 — встраиваемая библиотека.
+# Карантин r3_stream.c и r3_core_strncpy.c живёт в godminer, сюда не копируется.
+# kuzn_* в дереве, в LIB_SRC не входит: нет сборки под слабые ядра.
+# lz4/lzjb2 остаются в godminer, пока нет прогона.
+# Канон: docs/канон.md
 # make -C /path/to/R3-lib
 # make -C /path/to/R3-lib ARCH=x86_64
 # В приложении: gcc -fPIC app.c -I/path/to/R3-lib/src -L/path/to/R3-lib -l:libr3_x86_64.so
@@ -40,6 +44,7 @@ endif
 
 LIB_SRC += \
 	src/rsa.c src/der.c src/mpz.c src/hmac.c src/base64.c src/passwd.c src/crc32.c src/crc5.c \
+	src/siphash.c \
 	src/doc_id.c src/sdnv.c src/h128.c src/cbor.c src/uri_query.c \
 	src/r3_core.c src/r3_runtime.c src/r3_dirent.c src/r3_sched.c src/r3_mutex.c src/r3_sem.c \
 	src/r3_signal.c src/r3_stdio.c src/r3_stdlib.c src/r3_random.c src/r3_syslog.c src/r3_unistd.c \

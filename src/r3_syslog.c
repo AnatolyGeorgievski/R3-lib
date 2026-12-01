@@ -62,8 +62,7 @@ void vsyslog(int priority, const char *format, va_list ap) {
     addr.sun_family = AF_UNIX;
     
     // Записываем путь к системному сокету логов. 
-    // Поскольку strncpy у вас кастомный, используем его или инлайн-копирование
-    // У вас в кодовой базе заявлен r3_core_strncpy.c
+    // strncpy карантина — в godminer. Сюда не копируется, пока прогон там не пройден.
     char *dst = addr.sun_path;
     const char *src = "/dev/log";
     while (*src) *dst++ = *src++;
