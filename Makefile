@@ -54,6 +54,7 @@ LIB_SRC += \
 	src/r3_core_strncasecmp.c src/r3_core_strptime.c src/r3_core_perror.c \
 	src/r3_core_strcpy.c src/r3_core_strcmp.c src/r3_core_strncmp.c src/r3_core_strlen.c \
 	src/r3_core_memcpy.c src/r3_core_memset.c src/r3_core_memcmp.c src/r3_core_memmove.c \
+	src/r3_core_memrchr.c src/r3_core_strnlen.c \
 	src/r3_core_strftime.c src/r3_core_strtod.c src/r3_core_gmtime.c src/r3_core_time.c \
 	src/r3_core_vsnprintf.c \
 	src/async_queue.c src/json_schema.c \

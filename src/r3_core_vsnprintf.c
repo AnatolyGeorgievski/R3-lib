@@ -158,22 +158,6 @@ static inline size_t _strnlen(const char *str, size_t n) {
 	while (s[0] != '\0' && (n--)) s++;
 	return s-str;
 }
-void *memrchr(const void *m, int c, size_t n) {
-	const unsigned char *s = m;
-	c = (unsigned char)c;
-	while (n--) if (s[n]==c) return (void *)(s+n);
-	return 0;
-}
-void *memchr(const void *src, int c, size_t n) {
-	const unsigned char *s = src;
-	c = (unsigned char)c;
-	for (; n && *s != c; s++, n--);
-	return n ? (void *)s : 0;
-}
-size_t strnlen(const char *s, size_t n) {
-	const char *p = memchr(s, 0, n);
-	return p ? p-s : n;
-}
 // Таблица десятичных степеней для Wait-free бинарного поиска %e/%E без pow()
 static const double _r3_pow10_steps[] = {
     1e1, 1e2, 1e4, 1e8, 1e16, 1e32, 1e64, 1e128, 1e256

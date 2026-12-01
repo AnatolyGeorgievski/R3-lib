@@ -3,6 +3,11 @@
  */
 #include <string.h>
 #include <stddef.h>
+
+#undef strchr
+#undef strrchr
+#undef strstr
+#undef memchr
 char * strrchr(const char *s, int c) {
     char *last = NULL;
     do {

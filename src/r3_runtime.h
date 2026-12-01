@@ -280,10 +280,12 @@ static inline uint32_t _htonl (uint32_t a){ return __builtin_bswap32(a); }
 static inline uint16_t _ntohs (uint16_t a){ return __builtin_bswap16(a); }
 static inline uint16_t _htons (uint16_t a){ return __builtin_bswap16(a); }
 #else
-static inline uint32_t _htonl (uint32_t a){ return (a); }
+static inline uint64_t _ntohll(uint64_t a){ return (a); }
+static inline uint64_t _htonll(uint64_t a){ return (a); }
 static inline uint32_t _ntohl (uint32_t a){ return (a); }
-static inline uint16_t _htons (uint16_t a){ return (a); }
+static inline uint32_t _htonl (uint32_t a){ return (a); }
 static inline uint16_t _ntohs (uint16_t a){ return (a); }
+static inline uint16_t _htons (uint16_t a){ return (a); }
 #endif
 
 // Ring-3 atomics -- основа lock-free mutex, semaphores

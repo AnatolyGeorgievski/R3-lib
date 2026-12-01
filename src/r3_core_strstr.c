@@ -3,6 +3,11 @@
 #include <string.h>
 #include <stddef.h>
 
+#undef strchr
+#undef strrchr
+#undef strstr
+#undef memchr
+
 char *strstr(const char *haystack, const char *needle) {
     char n_first = *needle;
     if (n_first == '\0')

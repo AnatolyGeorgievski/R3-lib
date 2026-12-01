@@ -6,13 +6,8 @@
 #undef gsize
 #undef gpointer
 
-#ifndef __GLIBCONFIG_H__
-#if (defined (__amd64) || defined(__sparcv9))
-typedef unsigned long long gsize;
-#else
-typedef unsigned int gsize;
-#endif
-#endif
+#include <stddef.h>
+typedef size_t gsize;
 typedef void* gpointer;
 
 #ifndef g_slice_new
