@@ -1,7 +1,7 @@
 /*! Quarks - сопоставление имен и уникальных идентификаторов с использованием хеш таблицы 
     \see https://ldhulipala.github.io/readings/split_ordered_lists.pdf
 
-    BUG Есть проблема в реализации первый кварк имеет код 0 что совпадает с UNDEF
+    Ноль — отсутствие кварка. Первый живой номер — 1. $id при этом 1, смысл имени не меняется.
  */
 
 #include <stdint.h>
@@ -93,8 +93,11 @@ static inline uint8_t _strlen(const uint8_t* pdu){ return pdu[-1]; }
 static inline unsigned _strlen(const uint8_t* pdu){ return __builtin_strlen(pdu); }
 #endif
 
-static QTable_t ht_quarks = {.unique_id=0, .bucket = {[0 ... Nbucket-1] = QUARK_UNDEF}};
-/*! \brief Увеличить максимальное число имен  */
+static QTable_t ht_quarks = {.unique_id=1, .n_chain=1, .bucket = {[0 ... Nbucket-1] = QUARK_UNDEF}};
+/*! \brief Увеличить максимальное число имен.
+ * Растит один поток: тот, чей id равен n_chain. Остальные ждут.
+ * unique_id и n_chain стартуют с 1, чтобы 0 остался отсутствием и первый insert не ждал вечно.
+ */
 static void _quark_chain_resize(GQuark id) {
     QTable_t* ht = &ht_quarks;
     uint32_t  n_chain = atomic_load(&ht->n_chain);
@@ -243,7 +246,7 @@ int main (int argc, char*argv[]){
 
     printf("n_chain =%d\n", ht_quarks.n_chain);
     printf("test OK\n");
-    for (int i=0; i<ht_quarks.unique_id; i++ ){
+    for (int i=1; i<ht_quarks.unique_id; i++ ){
         const char* cname = g_quark_to_string(i);
         if (cname) 
             printf("quark(%d) =`%s`(%d)\n", i, cname, g_quark_from_string(cname));
