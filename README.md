@@ -51,7 +51,7 @@ libr3
 └── crypto
     ├── common    — rsa, aes, sha, hmac, crc, prng
     ├── gost      — magma, kuznyechik, crisp (опционально)
-    └── pq        — ml_kem (опционально)
+    └── pq        — ml_kem
 ```
 
 ## Ведение

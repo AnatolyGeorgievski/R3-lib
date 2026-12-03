@@ -62,7 +62,8 @@ LIB_SRC += \
 	src/r3_error.c src/r3_thread_pool.c src/r3_args.c src/r3_log.c \
 	src/r3_eventfd.c src/r3_mapped.c src/r3_file.c \
 	src/r3_getopt.c src/r3_utf8.c src/r3_swar.c \
-	src/json.c src/yaml.c src/yaml_ish.c src/regex.c src/glob_match.c src/glob.c
+	src/json.c src/yaml.c src/yaml_ish.c src/regex.c src/glob_match.c src/glob.c \
+	src/shake256.c src/ml_kem.c
 
 LIB_NAME   = r3_$(ARCH)
 LIB_STATIC = lib$(LIB_NAME).a
