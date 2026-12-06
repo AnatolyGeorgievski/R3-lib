@@ -73,7 +73,6 @@ void    g_option_context_set_description(GOptionContext *context, const char* de
 void    g_option_context_set_ignore_unknown_options (GOptionContext* context, bool ignore_unknown) {
 
 }
-static int json_escape(char *buf, const char *src, size_t len);
 static GOptionGroup* _help_group(GOptionGroup* group, const char* name){
     while (group) {
         if (strcmp(group->name, name)==0) break;
@@ -81,7 +80,6 @@ static GOptionGroup* _help_group(GOptionGroup* group, const char* name){
     }
     return group;
 }
-static int mcp_tool_info(char* buf, const GOptionEntry* entry, const char** required);
 /*! \brief выполнить разбор аргументов командной строки
     Если разбор аргументов прошел успешно, разобранные аргументы удаляются из списка.
     \return 1 - success
@@ -195,40 +193,6 @@ int     g_option_context_parse (GOptionContext *context, int *argc, char***argv,
                     if (group) {
                         printf( "\nGroup '%s' Options:\n%s\n", group->name, group->description);
                     } else
-#if 0
-                    if (strcmp("-mcp", arg+6)==0){ // --help-mcp tools/list
-                        char buf[2048];
-                        // по всем группам
-                        int offs = 0;
-                        if (context->groups) {
-                            buf[offs++]='[';
-                            GOptionGroup* group = context->groups;
-                            while (group) {
-                                buf[offs++]='{';
-                                offs+= sprintf(buf+offs, "\"name\":\"%s\", \"description\":", group->name);
-                                offs+= json_escape(buf+offs, group->help_description, -1);
-                                offs+= sprintf(buf+offs, ",\n\"inputSchema\":{\"type\":\"object\",\"properties\": {\n");
-                                offs+= mcp_tool_info(buf+offs, group->entries, NULL);// group->required
-                                buf[offs++]='}';
-                                group=group->next;
-                                if (group) {
-                                    buf[offs++] = ',';
-                                    buf[offs++] = '\n';
-                                }
-                            }
-                            buf[offs++]=']';
-                        } else {
-                            buf[offs++]='{';
-                            offs+= sprintf(buf+offs, "\"name\":\"%s\", \"description\":", basename((*argv)[0]));
-                            offs+= json_escape(buf+offs, context->description, -1);
-                            offs+= sprintf(buf+offs, ",\n\"inputSchema\":{\"type\":\"object\",\"properties\": {\n");
-                            offs+= mcp_tool_info(buf+offs, context->entries, NULL);
-                            buf[offs++]='}';
-                        }
-                        buf[offs]='\0';
-                        puts(buf);
-                    } else 
-#endif
                     {
                         char buf[1024];
                         printf("Usage:\n $ %s [OPTION...] %s\n", basename((*argv)[0])/*g_get_prgname()*/, context->title);
@@ -337,154 +301,6 @@ const GOptionEntry *g_option_get_entry(const GOptionEntry *entries, const char* 
     }
     return NULL;
 }
-#if 0
-void    g_option_group_copy_entries(GOptionGroup *group, const GOptionEntry *entries, const char* names[]){
-    const char** n = names;
-    while (*n) n++;
-    int vlen = n - names;
-    GOptionEntry *e = NULL;
-    e = malloc((vlen+1)* sizeof(GOptionEntry));
-    for (int i=0; i<vlen; ++i) {
-        const GOptionEntry *entry = g_option_get_entry(entries, names[i]);
-        e[i] = *entry;
-    }
-    e[vlen] = (GOptionEntry){0};
-    group->entries = e;
-}
-//! \}
-/* Экранирует src[0..len) в JSON-строку с кавычками.
- * Возвращает число записанных байт (включая кавычки), без '\0'.
- * buf должен быть достаточно большим. 
- * \sa g_strescape()
- */
-static int json_escape(char *buf, const char *src, size_t len)
-{
-    int offs = 0;
-    buf[offs++] = '"';
-
-    for (size_t i = 0; i < len && src[i]; i++) {
-        unsigned char c = (unsigned char)src[i];
-        char esc = 0;
-
-        switch (c) {
-        case '"':  esc = '"';  break;
-        case '\\': esc = '\\'; break;
-        case '\n': esc = 'n';  break;
-        case '\r': esc = 'r';  break;
-        case '\t': esc = 't';  break;
-        case '\b': esc = 'b';  break;
-        case '\f': esc = 'f';  break;
-        default:
-            // if (c < 0x20) {
-            //     offs += sprintf(buf + offs, "\\u%04x", c);
-            //     continue;
-            // }
-            break;
-        }
-
-        if (esc) {
-            buf[offs++] = '\\';
-            buf[offs++] = esc;
-        } else {
-            buf[offs++] = (char)c;
-        }
-    }
-
-    buf[offs++] = '"';
-    buf[offs] = '\0';
-    return offs;
-}
-static int mcp_tool_info(char* buf, const GOptionEntry* entry, const char** required)
-{
-    int offs = 0;
-    // offs+= sprintf(buf+offs, "\"name\":\"%s\", \"description\":\"%s\","
-    //         "\"inputSchema\":{\"type\":\"object\",\"properties\": {",
-    //         tool->name, tool->description ? tool->description : "");
-    // GOptionEntry* entry = tool->entries;
-    for (int i = 0; entry[i].long_name; i++) {
-        const char* type=NULL;
-        const char* items="";
-        switch (entry[i].arg) {
-        default: 
-        case G_OPTION_ARG_NONE:   type = "boolean"; break;
-        case G_OPTION_ARG_INT:    type = "integer"; break;
-        case G_OPTION_ARG_INT64:  type = "integer"; break;
-        case G_OPTION_ARG_DOUBLE: type = "number";  break;
-        case G_OPTION_ARG_STRING: type = "string";  break;
-        case G_OPTION_ARG_FILENAME: 
-            type = "string";  
-            items = ",\"format\":\"path\"";
-            break;
-        case G_OPTION_ARG_STRING_ARRAY: 
-            type = "array";
-            items = ",\"items\":{\"type\":\"string\"}";
-            break;
-        case G_OPTION_ARG_FILENAME_ARRAY: 
-            type = "array";  
-            items = ",\"items\":{\"type\":\"string\",\"format\":\"path\"}";
-            break;
-        case G_OPTION_ARG_CALLBACK: break;
-        }
-
-        if (i) {
-            buf[offs++] = ',';
-            buf[offs++] = '\n';
-        }
-
-        offs+= sprintf(buf+offs, "\"%s\":{\"type\":\"%s\", \"description\":\"%s\"%s",   entry[i].long_name, type, entry[i].description, items);
-
-        const char *s = entry[i].arg_description;
-        if (s && s[0]!='\0') {
-            int slen = strlen(s);
-            const char *e = s + slen;
-            if (e-s>2 && s[0] == '/' && e[-1] == '/') 
-            {// если /^...$/ - регулярное выражение, "pattern":
-                offs+= sprintf(buf+offs, "\"pattern\":");
-                offs+= json_escape(buf+offs, s+1, e-s-2);
-            } else
-            if ((e = strchr(s, '|')) != NULL) 
-            {// если задано перечислением вариантов, то "enum":
-                offs += sprintf(buf + offs, ",\"enum\":[");
-                do {
-                    buf[offs++] = '"';
-                    __builtin_memcpy(buf+offs, s, e-s);
-                    offs+= e-s;
-                    buf[offs++] = '"';
-                    buf[offs++] = ',';
-                    s = e+1; 
-                } while ((e = strchr(s, '|')) != NULL);
-                buf[offs++] = '"';
-                strcpy(buf+offs, s);
-                offs+= strlen(s);
-                buf[offs++] = '"';
-                buf[offs++] = ']';                
-            } else
-            if (strchr(s, '|') != NULL)
-            {// если задано диапазоном, то "maximum", "minimum" 
-
-            } else 
-            {// если задано значением, то "default" 
-                offs += sprintf(buf + offs, ",\"default\":");
-                offs += json_escape(buf + offs, s, slen);
-            }
-        }
-        buf[offs++] = '}';
-    }
-    buf[offs++] = '}';
-    if (required) {
-        offs+= sprintf(buf+offs, ",\"required\":[");
-        const char** r = required;
-        while (*r) {// список обязательных полей
-            offs+= sprintf(buf+offs, "\"%s\"", *r);
-            r++;
-        }
-        buf[offs++] = ']';
-    }
-    buf[offs++] = '}';
-    buf[offs]=0;
-    return offs;
-}
-#endif
 void		g_option_context_set_help_enabled(GOptionContext *context, bool	help_enabled){
     context->help_enabled = help_enabled;
 }

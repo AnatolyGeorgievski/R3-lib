@@ -164,6 +164,18 @@ static inline JsonNode* json_new(int type)
 }
 void      json_free(JsonNode* js);
 void 	  json_free_antistatic(JsonNode* js);
+/* JSON-строка в buf: кавычки и \" \\ \n \r \t \b \f. len == (size_t)-1 — до нуля. */
+GString  *json_escape(GString *buf, const char *src, size_t len)
+	__attribute__((warn_unused_result))
+	__attribute__((nonnull(1, 2)));
+/* Снять экранирование на месте. len == (size_t)-1 — до нуля. Пишет '\0', возвращает новую длину. */
+int       json_unescape_inline(char *s, size_t len)
+	__attribute__((warn_unused_result))
+	__attribute__((nonnull(1)));
+/* Дописать в buf расшифрованную строку, без кавычек. len == (size_t)-1 — до нуля. */
+GString  *json_unescape(GString *buf, const char *src, size_t len)
+	__attribute__((warn_unused_result))
+	__attribute__((nonnull(1, 2)));
 int 	  json_patch (JsonNode* js, JsonNode* patch);
 void 	  json_object_merge_patch(JsonNode* js, JsonNode* patch);
 /* end — первый байт за пределами буфера (s + len), может быть не '\0' */

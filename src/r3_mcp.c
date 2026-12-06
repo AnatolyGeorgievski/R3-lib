@@ -454,8 +454,6 @@ static void __attribute__((constructor)) _tag_init()
 }
 #undef  TAG
 #define ID(name) tags[MCP_TAG_##name]
-static GString* json_escape(GString *buf, const char *src, size_t len);
-
 /*! \brief Json-reference выбрать из схемы `#/$defs/{name}` по ссылке от корня документа
  */
 static JsonNode* json_reference_node(JsonNode* node, const char *ref) {
@@ -645,43 +643,6 @@ GString* mcp_tool_info(GString* buf, const GOptionEntry* entry, const char** req
     }
     return g_string_append_c(buf, '}');
 }
-/* Экранирует src[0..len) в JSON-строку с кавычками.
- * Возвращает число записанных байт (включая кавычки), без '\0'.
- * buf должен быть достаточно большим. 
- * \sa g_strescape()
- */
-static GString* json_escape(GString *buf, const char *src, size_t len)
-{
-    buf = g_string_append_c(buf, '"');
-    for (size_t i = 0; i < len && src[i]; i++) {
-        unsigned char c = (unsigned char)src[i];
-        char esc = 0;
-        switch (c) {
-        case '"':  esc = '"';  break;
-        case '\\': esc = '\\'; break;
-        case '\n': esc = 'n';  break;
-        case '\r': esc = 'r';  break;
-        case '\t': esc = 't';  break;
-        case '\b': esc = 'b';  break;
-        case '\f': esc = 'f';  break;
-        default:
-            // if (c < 0x20) {
-            //     offs += sprintf(buf + offs, "\\u%04x", c);
-            //     continue;
-            // }
-            break;
-        }
-
-        if (esc) {
-            g_string_append_c(buf, '\\');
-            g_string_append_c(buf, esc);
-        } else {
-            g_string_append_c(buf, c);
-        }
-    }
-    return g_string_append_c(buf, '"');
-}
-
 static GString* _comma(GString* buf){
     if (buf->str[buf->len-1]!='{' && buf->str[buf->len-1]!='[') 
         buf = g_string_append_c(buf, ',');

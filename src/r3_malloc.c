@@ -130,7 +130,9 @@ size_t _allocated_len(void* ptr){
     return h->size;
 }
 #endif
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>

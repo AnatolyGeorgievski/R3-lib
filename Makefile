@@ -1,19 +1,24 @@
 # libr3 — встраиваемая библиотека.
 # Карантин r3_stream.c и r3_core_strncpy.c живёт в godminer, сюда не копируется.
-# kuzn_* в дереве, в LIB_SRC не входит: нет сборки под слабые ядра.
+# elf.c живёт здесь. В LIB_SRC не входит: applet, сборка netd и e9pro пока берёт свою копию.
+# r3_mcp.c в LIB_SRC не входит. Живой файл — R3-net/src/r3_mcp.c.
+# kuzn входит в LIB_SRC на aarch64 и x86_64.
 # lz4/lzjb2 остаются в godminer, пока нет прогона.
 # Канон: docs/канон.md
 # make -C /path/to/R3-lib
 # make -C /path/to/R3-lib ARCH=x86_64
-# В приложении: gcc -fPIC app.c -I/path/to/R3-lib/src -L/path/to/R3-lib -l:libr3_x86_64.so
+# В приложении: gcc -fPIC app.c -I/path/to/R3-lib/src -L/path/to/R3-lib/build/gnu-x86_64 -l:libr3.so
 
 ARCH  ?= $(shell uname -m)
 UNAME ?= $(shell uname -o)
+OBJDIR ?= .obj
 PREFIX ?= /usr
 DESTDIR ?=
 CROSS_COMPILE ?=
 
 ifeq ($(ARCH),armv7)
+  OPTIMIZATION = -march=armv7-a -mtune=cortex-a8 -mfpu=neon -mfloat-abi=hard
+else ifeq ($(ARCH),armhf)
   OPTIMIZATION = -march=armv7-a -mtune=cortex-a8 -mfpu=neon -mfloat-abi=hard
 else ifeq ($(ARCH),aarch64)
   OPTIMIZATION = -march=armv8-a+crypto
@@ -28,6 +33,7 @@ RANLIB = $(CROSS_COMPILE)ranlib
 
 CFLAGS  = -std=gnu11 -O3 -fPIC -I src
 LDFLAGS = -s -pthread
+vpath %.c src
 
 ifeq ($(UNAME),GNU/Linux)
 CFLAGS += -D_GNU_SOURCE -U_FORTIFY_SOURCE -fno-stack-protector
@@ -35,40 +41,47 @@ CFLAGS += -D_BITS_STDIO_H
 endif
 
 ifeq ($(ARCH),aarch64)
-LIB_SRC += src/sha256_arm.c src/aes_arm.c
+LIB_SRC += sha256_arm.c aes_arm.c kuzn_neon.c
 else ifeq ($(ARCH),x86_64)
-LIB_SRC += src/sha256_ni.c src/aes_ni.c
+LIB_SRC += sha256_ni.c aes_ni.c ml_kem.c
+# kuzn_clmul.c 
 else
-LIB_SRC += src/sha256.c
+LIB_SRC += sha256.c
 endif
 
 LIB_SRC += \
-	src/rsa.c src/der.c src/mpz.c src/hmac.c src/base64.c src/passwd.c src/crc32.c src/crc5.c \
-	src/siphash.c \
-	src/doc_id.c src/sdnv.c src/h128.c src/cbor.c src/uri_query.c \
-	src/r3_core.c src/r3_runtime.c src/r3_dirent.c src/r3_sched.c src/r3_mutex.c src/r3_sem.c \
-	src/r3_signal.c src/r3_stdio.c src/r3_stdlib.c src/r3_random.c src/r3_syslog.c src/r3_unistd.c \
-	src/r3_socket.c src/r3_select.c src/r3_getline.c \
-	src/r3_core_basename.c src/r3_core_ctype.c src/r3_core_locale.c \
-	src/r3_core_strchr.c src/r3_core_strrchr.c src/r3_core_strstr.c src/r3_core_strspn.c src/r3_core_strcspn.c \
-	src/r3_core_strncasecmp.c src/r3_core_strptime.c src/r3_core_perror.c \
-	src/r3_core_strcpy.c src/r3_core_strcmp.c src/r3_core_strncmp.c src/r3_core_strlen.c \
-	src/r3_core_memcpy.c src/r3_core_memset.c src/r3_core_memcmp.c src/r3_core_memmove.c \
-	src/r3_core_memrchr.c src/r3_core_strnlen.c \
-	src/r3_core_strftime.c src/r3_core_strtod.c src/r3_core_gmtime.c src/r3_core_time.c \
-	src/r3_core_vsnprintf.c \
-	src/async_queue.c src/json_schema.c \
-	src/r3_slice.c src/r3_malloc.c src/r3_slist.c src/r3_slist_insert.c src/r3_gnode.c src/r3_tree.c src/r3_string.c src/r3_quark.c \
-	src/r3_error.c src/r3_thread_pool.c src/r3_args.c src/r3_log.c \
-	src/r3_eventfd.c src/r3_mapped.c src/r3_file.c \
-	src/r3_getopt.c src/r3_utf8.c src/r3_swar.c \
-	src/json.c src/yaml.c src/yaml_ish.c src/regex.c src/glob_match.c src/glob.c \
-	src/shake256.c src/ml_kem.c
+	rsa.c der.c mpz.c hmac.c base64.c passwd.c crc32.c crc5.c \
+	gzip.c deflate.c huffman.c png.c topol.c \
+	siphash.c farmhash64.c shake256.c doc_id.c sdnv.c h128.c mwc64.c xxh64.c
+LIB_SRC += \
+	r3_core.c r3_runtime.c r3_dirent.c r3_sched.c r3_mutex.c r3_sem.c \
+	r3_signal.c r3_stdio.c r3_stdlib.c r3_random.c r3_syslog.c r3_unistd.c \
+	r3_mapped.c r3_io_uring.c r3_eventfd.c \
+	r3_socket.c r3_select.c r3_getline.c
+# r3_ldso.c 
+LIB_SRC += \
+	r3_core_basename.c r3_core_ctype.c r3_core_locale.c \
+	r3_core_strchr.c r3_core_strrchr.c r3_core_strstr.c r3_core_strspn.c r3_core_strcspn.c \
+	r3_core_strncasecmp.c r3_core_strptime.c r3_core_perror.c \
+	r3_core_strcpy.c r3_core_strcmp.c r3_core_strncmp.c r3_core_strlen.c \
+	r3_core_memcpy.c r3_core_memset.c r3_core_memcmp.c r3_core_memmove.c \
+	r3_core_memrchr.c r3_core_strnlen.c \
+	r3_core_strftime.c r3_core_strtod.c r3_core_gmtime.c r3_core_time.c \
+	r3_core_vsnprintf.c
+LIB_SRC += \
+	async_queue.c cbor.c json.c json_schema.c uri_query.c \
+	r3_slice.c r3_malloc.c r3_slist.c r3_slist_insert.c r3_gnode.c r3_tree.c r3_string.c r3_quark.c \
+	r3_error.c r3_thread_pool.c r3_args.c r3_log.c \
+	r3_file.c r3_getopt.c r3_utf8.c r3_swar.c \
+	yaml.c yaml_ish.c regex.c glob_match.c glob.c elf.c
 
-LIB_NAME   = r3_$(ARCH)
-LIB_STATIC = lib$(LIB_NAME).a
-LIB_SHARED = lib$(LIB_NAME).so
-LIB_OBJECTS := $(LIB_SRC:.c=.o)
+# libc: gnu | musl. Каталог сборки не смешивает .o разных компиляторов.
+LIBC  ?= gnu
+BUILD := build/$(LIBC)-$(ARCH)
+OBJ   := $(OBJDIR)/$(LIBC)-$(ARCH)
+LIB_STATIC = $(BUILD)/libr3.a
+LIB_SHARED = $(BUILD)/libr3.so
+LIB_OBJECTS := $(addprefix $(OBJ)/,$(LIB_SRC:.c=.o))
 
 .PHONY: all shared static clean
 all: shared static
@@ -77,14 +90,17 @@ shared: $(LIB_SHARED)
 static: $(LIB_STATIC)
 
 $(LIB_STATIC): $(LIB_OBJECTS)
+	@mkdir -p $(BUILD)
 	$(AR) rcs $@ $^
 	$(RANLIB) $@
 
 $(LIB_SHARED): $(LIB_OBJECTS)
+	@mkdir -p $(BUILD)
 	$(CC) -shared -o $@ $^ $(LDFLAGS)
 
-src/%.o: src/%.c
+$(OBJ)/%.o: %.c
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 clean:
-	rm -f $(LIB_OBJECTS) $(LIB_STATIC) $(LIB_SHARED)
+	rm -rf $(BUILD) $(OBJ)

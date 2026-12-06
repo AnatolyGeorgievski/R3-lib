@@ -15,7 +15,7 @@
     $ ./json_schema --ref={#/$defs/ClientRequest} --schema={schema.json} {example}.json 
 Генерация схемы:
     $ ./json_schema -x --schema={schema.json} 
-    $ ./test.exe -s schema/schema_2025-11-25.json > test_schema.c
+    $ ./json_schema -s ../R3-net/schema/schema_2025-11-25.json > test_schema.c
 Самотестирование:
     $ ./json_schema --selftest 
 

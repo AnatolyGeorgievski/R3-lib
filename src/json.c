@@ -69,6 +69,146 @@ void json_free_antistatic(JsonNode* js)
     }
     g_slice_free(JsonNode, js);
 }
+/*! \brief экранирует строку для JSON
+    \param[IN] buf - строка добавляется в буфер
+    \param[IN] src - исходная строка
+    \param[IN] len - длина исходной строки
+    \return строка
+ */
+GString *json_escape(GString *buf, const char *src, size_t len)
+{
+    // if (buf == NULL)
+    //     return NULL;
+    // if (src == NULL)
+    //     src = "";
+    buf = g_string_append_c(buf, '"');
+    for (size_t i = 0; i < len && src[i]; i++) {
+        unsigned char c = (unsigned char)src[i];
+        char esc = 0;
+        switch (c) {
+        case '"':  esc = '"';  break;
+        case '\\': esc = '\\'; break;
+        case '\n': esc = 'n';  break;
+        case '\r': esc = 'r';  break;
+        case '\t': esc = 't';  break;
+        case '\b': esc = 'b';  break;
+        case '\f': esc = 'f';  break;
+        default:
+            break;
+        }
+        if (esc) {
+            g_string_append_c(buf, '\\');
+            g_string_append_c(buf, esc);
+        } else {
+            g_string_append_c(buf, (char)c);
+        }
+    }
+    return g_string_append_c(buf, '"');
+}
+static int json_hex4(const char *s)
+{
+    int v = 0;
+    for (int k = 0; k < 4; k++) {
+        unsigned char c = (unsigned char)s[k];
+        int d;
+        if (c >= '0' && c <= '9')
+            d = c - '0';
+        else if (c >= 'a' && c <= 'f')
+            d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F')
+            d = c - 'A' + 10;
+        else
+            return -1;
+        v = (v << 4) | d;
+    }
+    return v;
+}
+static void json_utf8_put(char *out, size_t *w, uint32_t cp)
+{
+    if (cp < 0x80) {
+        out[(*w)++] = (char)cp;
+    } else if (cp < 0x800) {
+        out[(*w)++] = (char)(0xC0 | (cp >> 6));
+        out[(*w)++] = (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out[(*w)++] = (char)(0xE0 | (cp >> 12));
+        out[(*w)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[(*w)++] = (char)(0x80 | (cp & 0x3F));
+    } else {
+        out[(*w)++] = (char)(0xF0 | (cp >> 18));
+        out[(*w)++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        out[(*w)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[(*w)++] = (char)(0x80 | (cp & 0x3F));
+    }
+}
+/* dst может совпадать с src: выход короче входа. '\0' не пишет. */
+static size_t json_unescape_copy(char *dst, const char *src, size_t len)
+{
+    size_t w = 0, i = 0;
+    while (i < len) {
+        char e;
+        if (src[i] != '\\' || i + 1 >= len) {
+            dst[w++] = src[i++];
+            continue;
+        }
+        e = src[++i];
+        i++;
+        switch (e) {
+        case 'b': dst[w++] = '\b'; break;
+        case 'f': dst[w++] = '\f'; break;
+        case 'n': dst[w++] = '\n'; break;
+        case 'r': dst[w++] = '\r'; break;
+        case 't': dst[w++] = '\t'; break;
+        case 'u':
+            if (i + 4 > len) {
+                dst[w++] = '\\';
+                dst[w++] = 'u';
+                break;
+            }
+            {
+                int cp = json_hex4(src + i);
+                i += 4;
+                if (cp < 0) {
+                    dst[w++] = '\\';
+                    dst[w++] = 'u';
+                    break;
+                }
+                if (cp >= 0xD800 && cp <= 0xDBFF && i + 6 <= len
+                    && src[i] == '\\' && src[i + 1] == 'u') {
+                    int lo = json_hex4(src + i + 2);
+                    if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                        i += 6;
+                    }
+                }
+                json_utf8_put(dst, &w, (uint32_t)cp);
+            }
+            break;
+        default:
+            dst[w++] = e;
+            break;
+        }
+    }
+    return w;
+}
+int json_unescape_inline(char *s, size_t len)
+{
+    if (len == (size_t)-1)
+        len = strlen(s);
+    size_t w = json_unescape_copy(s, s, len);
+    s[w] = 0;
+    return (int)w;
+}
+GString *json_unescape(GString *buf, const char *src, size_t len)
+{
+    if (len == (size_t)-1)
+        len = strlen(src);
+    char *tmp = g_malloc(len + 1);
+    size_t w = json_unescape_copy(tmp, src, len);
+    buf = g_string_append_len(buf, tmp, (ssize_t)w);
+    g_free(tmp);
+    return buf;
+}
 /*! \brief выделяет тег при разборе формата */
 static GQuark json_tag_id(char* s, char** tail)
 {

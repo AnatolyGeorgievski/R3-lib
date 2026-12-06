@@ -1,5 +1,7 @@
 /* r3_select.c — plain + time64, три платформы */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <time.h>
 #include <poll.h>
 #include <stdint.h>
