@@ -91,6 +91,31 @@ uint32_t g_utf8_get_char(const char *str/* , const char **s_next */) {
     }
     return ch;
 }
+int g_unichar_to_utf8(gunichar c, char *outbuf)
+{
+    int len = UTF8_LENGTH(c);
+    int first;
+    if (c < 0x80)
+        first = 0;
+    else if (c < 0x800)
+        first = 0xc0;
+    else if (c < 0x10000)
+        first = 0xe0;
+    else if (c < 0x200000)
+        first = 0xf0;
+    else if (c < 0x4000000)
+        first = 0xf8;
+    else
+        first = 0xfc;
+    if (outbuf) {
+        for (int i = len - 1; i > 0; --i) {
+            outbuf[i] = (c & 0x3f) | 0x80;
+            c >>= 6;
+        }
+        outbuf[0] = c | first;
+    }
+    return len;
+}
 char* g_utf8_next_char(const char* str) {
 	uint32_t ch = *(uint8_t*)str;
 	return (char *)str + (ch >= 0x80?_utf8_len(ch):1);

@@ -51,14 +51,13 @@ endif
 
 LIB_SRC += \
 	rsa.c der.c mpz.c hmac.c base64.c passwd.c crc32.c crc5.c \
-	gzip.c deflate.c huffman.c png.c topol.c \
+	gzip.c deflate.c huffman.c png.c topol.c chacha20.c poly1305.c sm3.c \
 	siphash.c farmhash64.c shake256.c doc_id.c sdnv.c h128.c mwc64.c xxh64.c
 LIB_SRC += \
 	r3_core.c r3_runtime.c r3_dirent.c r3_sched.c r3_mutex.c r3_sem.c \
 	r3_signal.c r3_stdio.c r3_stdlib.c r3_random.c r3_syslog.c r3_unistd.c \
-	r3_mapped.c r3_io_uring.c r3_eventfd.c \
-	r3_socket.c r3_select.c r3_getline.c
-# r3_ldso.c 
+	r3_mapped.c r3_eventfd.c r3_socket.c r3_select.c r3_getline.c
+# r3_ldso.c r3_io_uring.c 
 LIB_SRC += \
 	r3_core_basename.c r3_core_ctype.c r3_core_locale.c \
 	r3_core_strchr.c r3_core_strrchr.c r3_core_strstr.c r3_core_strspn.c r3_core_strcspn.c \

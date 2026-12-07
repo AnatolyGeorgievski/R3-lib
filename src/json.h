@@ -170,7 +170,6 @@ GString  *json_escape(GString *buf, const char *src, size_t len)
 	__attribute__((nonnull(1, 2)));
 /* Снять экранирование на месте. len == (size_t)-1 — до нуля. Пишет '\0', возвращает новую длину. */
 int       json_unescape_inline(char *s, size_t len)
-	__attribute__((warn_unused_result))
 	__attribute__((nonnull(1)));
 /* Дописать в buf расшифрованную строку, без кавычек. len == (size_t)-1 — до нуля. */
 GString  *json_unescape(GString *buf, const char *src, size_t len)

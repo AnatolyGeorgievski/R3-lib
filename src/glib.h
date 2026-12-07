@@ -367,9 +367,12 @@ char*    g_base64_encode (const uint8_t* data,  size_t len);
 uint8_t* g_base64_decode (const char* text,  size_t* out_len);
 uint8_t* g_base64_decode_inplace (char* text, size_t* out_len);
 /* UTF-8 */
+typedef uint32_t gunichar;
 char*    g_utf8_next_char(const char* p);
 char*    g_utf8_prev_char(const char* p);
 uint32_t g_utf8_get_char (const char* p);
+/* outbuf == NULL — только длина. Буфер не короче 6 байт, '\0' не пишет. */
+int      g_unichar_to_utf8(gunichar c, char *outbuf);
 long     g_utf8_strlen   (const char* p, ssize_t max);
 
 bool     g_utf8_validate    (const char* str, ssize_t max_len, const char** end);
