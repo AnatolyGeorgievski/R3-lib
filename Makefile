@@ -50,7 +50,7 @@ LIB_SRC += sha256.c
 endif
 
 LIB_SRC += \
-	rsa.c der.c mpz.c hmac.c base64.c passwd.c crc32.c crc5.c \
+	rsa.c der.c mpz.c hmac.c base64.c passwd.c crc32.c crc5.c uuid.c \
 	gzip.c deflate.c huffman.c png.c topol.c chacha20.c poly1305.c sm3.c \
 	siphash.c farmhash64.c shake256.c doc_id.c sdnv.c h128.c mwc64.c xxh64.c
 LIB_SRC += \

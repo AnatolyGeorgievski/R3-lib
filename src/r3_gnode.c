@@ -7,9 +7,12 @@ static void nodes_free(GNode *node)
 {
 	while (node) {
 		GNode *next = node->next;
-
-		if (node->children)
-			nodes_free(node->children);
+		node->next = NULL;
+		if (node->children) {
+			GNode* children = node->children;
+			node->children = NULL;
+			nodes_free(children);
+		}
 		g_slice_free(GNode, node);
 		node = next;
 	}
@@ -169,7 +172,15 @@ void g_node_reverse_children(GNode *node)
 	node->children = last;
 }
 
-/* node не NULL. */
+/**
+ * @brief Возвращает количество непосредственных дочерних узлов.
+ *
+ * Проходит по односвязному списку дочерних элементов узла @p node 
+ * и подсчитывает их общее число. Сложность выполнения — O(n).
+ *
+ * @param[in] node Указатель на родительский узел (не должен быть NULL).
+ * @return Количество дочерних узлов.
+ */
 uint32_t g_node_n_children(GNode *node)
 {
 	uint32_t n = 0;

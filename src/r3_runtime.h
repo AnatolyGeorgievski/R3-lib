@@ -195,8 +195,9 @@ static inline int _isgraph(int c) {
 }
 static inline unsigned long _strtoul(const char *s, char **e, unsigned base) {
     unsigned long v = 0;
-    while (_isdigit_base(*s, base))
+    while (_isdigit_base(*s, base)) {
         v = v * base + (*s++ - '0');
+    }
 	if (e) *e = (char*)s;
     return v;
 }
@@ -241,7 +242,7 @@ static inline long _utf8_strlen(const char* str) {
 }
 static inline long _utf8_strnlen(const char* str, size_t max_size) {
     register const char* s = str;
-    while(*s && s-str<max_size)
+    while(*s && (size_t)(s - str)<max_size)
         s = _utf8_next_char(s);
     return s - str;
 }

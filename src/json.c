@@ -123,8 +123,12 @@ int json_unescape_inline(char *s, size_t len)
             case 'u': {
                 uint32_t ch = 0;
                 for (int i = 0; i < 4; i++) {
-                    uint32_t v = (unsigned char)s[offs + i + 1];
-                    ch = (ch << 4) + (v >= 'a' ? v - 'a' + 10 : v - '0');
+                    unsigned char v = (unsigned char)s[offs + i + 1];
+                    uint32_t d = (v >= '0' && v <= '9') ? v - '0'
+                               : (v >= 'a' && v <= 'f') ? v - 'a' + 10
+                               : (v >= 'A' && v <= 'F') ? v - 'A' + 10
+                               : 0;
+                    ch = (ch << 4) + d;
                 }
                 offs += 4;
                 str += g_unichar_to_utf8(ch, str);

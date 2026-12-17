@@ -526,6 +526,22 @@ enum {
 // в нативных приложениях (ld) используются определения:
 /* We use this macro to refer to ELF types independent of the native wordsize.
    `ElfW(TYPE)' is used in place of `Elf32_TYPE' or `Elf64_TYPE'.  */
+#ifndef __ELF_NATIVE_CLASS
+# if defined(__x86_64__) || defined(__aarch64__)
+#  define __ELF_NATIVE_CLASS 64
+# else
+#  define __ELF_NATIVE_CLASS 32
+# endif
+#endif
+#if __ELF_NATIVE_CLASS == 64
+# define ELF_R_SYM  ELF64_R_SYM
+# define ELF_R_TYPE ELF64_R_TYPE
+# define ELF_R_INFO ELF64_R_INFO
+#else
+# define ELF_R_SYM  ELF32_R_SYM
+# define ELF_R_TYPE ELF32_R_TYPE
+# define ELF_R_INFO ELF32_R_INFO
+#endif
 #define ElfW(type)	_ElfW (Elf, __ELF_NATIVE_CLASS, type)
 #define _ElfW(e,w,t)	_ElfW_1 (e, w, _##t)
 #define _ElfW_1(e,w,t)	e##w##t

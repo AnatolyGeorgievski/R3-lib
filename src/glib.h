@@ -34,7 +34,7 @@
  * не производит побочных эффектов. Позволяет компилятору выполнять CSE (Common Subexpression Elimination).
  * 4. __attribute__((leaf)) — сообщает, что функция не вызывает функции из других модулей и не возвращается в текущий модуль по коллбэкам. 
  * Позволяет компилятору удерживать переменные в регистрах CPU без сброса в память.
-/
+ */
 /* 
  * Синхронизируем перечисление GLib GAsciiType, под  glibc держим отдельную таблицу совместимую с musl.
  * Большая таблица glib полностью уничтожается.
@@ -427,7 +427,7 @@ int          g_mapped_file_make_cstring(GMappedFile *file);
 GMappedFile *g_mapped_file_new_from_fd(int fd, bool writable, GError **error);
 
 /*! дикие инсайды */
-static GString *_string_append_len(GString *s, const char *src, size_t len) {
+static inline GString *_string_append_len(GString *s, const char *src, size_t len) {
 	size_t room = (s->allocated_len > s->len) ? (s->allocated_len - s->len) : 0;
 	size_t n = (len > room) ? room : len;
 	if (n > 0 && src)
@@ -435,7 +435,7 @@ static GString *_string_append_len(GString *s, const char *src, size_t len) {
 	s->len += len; /* virtual length (may exceed buffer) */
 	return s;
 }
-static GString *_string_append(GString *s, const char *src) {
+static inline GString *_string_append(GString *s, const char *src) {
 	return _string_append_len(s, src, __builtin_strlen(src));
 }
 static inline GString *_string_append_c(GString *s, int ch) {

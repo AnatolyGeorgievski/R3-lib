@@ -59,7 +59,8 @@ int printf(const char *fmt, ...)
 	va_end(ap);
 	return n;
 }
-#if 1
+#if 0
+// \see net_printf.c -- перенаправдение вывода printf/puts/putchar в MCP сервис
 int puts(const char *s)
 {
 	if (!s) return EOF;

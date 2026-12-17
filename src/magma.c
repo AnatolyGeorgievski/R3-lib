@@ -62,9 +62,6 @@ static const uint8_t sbox[8][16] = {
     BFI  -- Bit Field Insert
 */
 
-#include "net.h"
- // выделить файл net.h
-#if 0
 #if !defined(__BYTE_ORDER__)
 
 #include <endian.h>
@@ -135,7 +132,6 @@ static inline uint16_t htons (uint16_t a){
 static inline uint16_t ntohs (uint16_t a){
     return (a);// BE
 }
-#endif
 #endif
 //static inline
 uint32_t t(uint32_t a)
